@@ -1,0 +1,48 @@
+.castgen-settings .castgen-cast {
+    border: 1px solid var(--SmartThemeBorderColor);
+    border-radius: 8px;
+    padding: 6px 8px;
+    margin: 6px 0;
+}
+
+.castgen-settings .castgen-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.castgen-settings .castgen-head small {
+    opacity: 0.7;
+}
+
+.castgen-settings .castgen-macro {
+    cursor: pointer;
+    display: inline-block;
+    margin: 2px 0;
+    user-select: all;
+}
+
+.castgen-settings .castgen-desc {
+    font-size: 0.9em;
+    opacity: 0.8;
+}
+
+.castgen-settings .castgen-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
+.castgen-settings .castgen-error {
+    color: var(--warning, #e5a00d);
+    font-size: 0.9em;
+    margin: 4px 0;
+}
+
+.castgen-settings .castgen-output textarea {
+    width: 100%;
+    font-family: var(--monoFontFamily, monospace);
+    font-size: 0.85em;
+    white-space: pre;
+}
