@@ -112,6 +112,25 @@ class Table {
     weight(i) {
         return this.cum[i] - (i ? this.cum[i - 1] : 0);
     }
+
+    /** Weighted pick among values that pass a test; undefined when none do. */
+    pickWhere(rng, test) {
+        let total = 0;
+        const ok = [];
+        for (let i = 0; i < this.values.length; i++) {
+            if (test(this.values[i])) {
+                ok.push(i);
+                total += this.weight(i);
+            }
+        }
+        if (!ok.length) return undefined;
+        let r = rng() * total;
+        for (const i of ok) {
+            r -= this.weight(i);
+            if (r < 0) return this.values[i];
+        }
+        return this.values[ok[ok.length - 1]];
+    }
 }
 
 function entriesOf(items, path) {
@@ -213,6 +232,173 @@ function commas(n) {
     return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 }
 
+
+const NUMBER_WORDS = { two: 2, three: 3, four: 4, five: 5, six: 6, 'a couple of': 2, 'a pair of': 2 };
+const escapeRe = t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Reads the player's message for people it asks for, using the cast's own words:
+ * its species names and category words, form and tier words, and patterns for
+ * things like age, name and wiping. Each person becomes a set of constraints the
+ * rolls respect; everything not mentioned is rolled as usual.
+ */
+function compileRequests(spec, defs, noteRefs) {
+    const path = 'requests';
+    const speciesKey = spec.species || 'species';
+    const speciesDef = defs[speciesKey];
+    if (!speciesDef || speciesDef.type !== 'species') fail(path, `species must name a species generator`);
+    if (!spec.rows?.student && !spec.rows?.faculty) fail(path, 'rows needs a row template for each tier');
+    for (const [tier, tpl] of Object.entries(spec.rows)) noteRefs(`${path}.rows.${tier}`, tpl);
+    noteRefs(`${path}.heading`, spec.heading || '');
+
+    const itemsOf = key => {
+        const d = defs[key];
+        if (!d) fail(path, `"${key}" is not a generator`);
+        return Array.isArray(d.items) ? d.items.map(String) : Object.keys(d.items);
+    };
+    const variants = w => {
+        const out = new Set([w, `${w}s`, `${w}es`]);
+        if (/f$/.test(w)) out.add(`${w.slice(0, -1)}ves`);
+        if (/y$/.test(w)) out.add(`${w.slice(0, -1)}ies`);
+        if (/é/.test(w)) variants(w.replace(/é/g, 'e')).forEach(v => out.add(v));
+        return [...out];
+    };
+
+    // word -> species names it means
+    const speciesWords = new Map();
+    const addSpecies = (word, names) => {
+        for (const v of variants(word.toLowerCase())) {
+            if (!speciesWords.has(v)) speciesWords.set(v, new Set());
+            names.forEach(n => speciesWords.get(v).add(n));
+        }
+    };
+    const speciesNames = Object.keys(speciesDef.items);
+    speciesNames.forEach(n => addSpecies(n, [n]));
+    for (const [word, keys] of Object.entries(spec.categories || {})) {
+        const names = [].concat(keys).flatMap(itemsOf).filter(n => n in speciesDef.items);
+        addSpecies(word, names);
+    }
+    const byLength = [...speciesWords.keys()].sort((a, b) => b.length - a.length);
+    const speciesRe = new RegExp(`(?<![\\w'’-])(${byLength.map(escapeRe).join('|')})(?![\\w'’-])`, 'gi');
+
+    // a species written right before one that takes a base is that base: "Doberman protogen"
+    const bases = spec.bases || {};
+    const baseItems = Object.fromEntries(Object.entries(bases).map(([sp, key]) => [sp, itemsOf(key)]));
+
+    const wordList = (words, make) => words.map(w => ({ re: new RegExp(`(?<![\\w'’-])${escapeRe(w)}(?![\\w'’-])`, 'gi'), make }));
+    const markers = [];
+    for (const [form, words] of Object.entries(spec.forms || {})) markers.push(...wordList(words, () => ({ form })));
+    for (const [tier, words] of Object.entries(spec.tiers || {})) markers.push(...wordList(words, () => ({ tier })));
+    for (const f of spec.fields || []) {
+        markers.push({
+            re: new RegExp(f.match, f.caseSensitive ? 'g' : 'gi'),
+            make: m => {
+                const sub = t => String(t).replace(/\$(\d)/g, (_, d) => m[d] ?? '');
+                const got = {};
+                if (f.fix) got.fix = Object.fromEntries(Object.entries(f.fix).map(([k, v]) => [k, sub(v)]));
+                if (f.contains) got.contains = Object.fromEntries(Object.entries(f.contains).map(([k, v]) => [k, sub(v).toLowerCase()]));
+                if (f.tier) got.tier = f.tier;
+                return got;
+            },
+        });
+        for (const k of [...Object.keys(f.fix || {}), ...Object.keys(f.contains || {})]) {
+            if (!defs[k]) fail(path, `field "${f.match}" names "${k}", which is not a generator`);
+        }
+    }
+    const loneWords = new RegExp(`(?<![\\w'’-])(${(spec.people || []).map(escapeRe).join('|') || '(?!)'})(?![\\w'’-])`, 'gi');
+    const self = new RegExp(spec.self || "\\b(?:i'?m|i am)\\s+(?:a|an)\\s+(?:[\\w'’-]+\\s+){0,2}$", 'i');
+    const count = /\b(two|three|four|five|six|a couple of|a pair of|[2-6])\s+(?:[\w'’-]+\s+){0,3}$/i;
+    const continues = /^\s*(?:he|he's|he is|his|him)\b/i;
+    const max = spec.maxPeople || 6;
+
+    const merge = (person, got) => {
+        if (got.form) (person.species.forms ??= new Set()).add(got.form);
+        if (got.tier) person.tier ??= got.tier;
+        if (got.fix) Object.assign(person.fix, got.fix);
+        if (got.contains) for (const [k, v] of Object.entries(got.contains)) (person.contains[k] ??= []).push(v);
+    };
+
+    function read(message) {
+        const people = [];
+        let last = null;
+        for (const sentence of String(message).split(/(?<=[.!?;])\s+|\n+/)) {
+            if (!sentence.trim()) continue;
+            // who this sentence brings up
+            let anchors = [];
+            for (const m of sentence.matchAll(speciesRe)) {
+                const word = m[1].toLowerCase();
+                const before = sentence.slice(0, m.index);
+                const prev = anchors[anchors.length - 1];
+                const names = speciesWords.get(word);
+                const takesBase = [...names].find(n => n in bases);
+                if (prev && takesBase && names.size === 1 && /^\s*$/.test(sentence.slice(prev.end, m.index))) {
+                    // "Doberman protogen": the earlier word was this one's base
+                    // a base can itself be built on a base: "{hellhoundBase} hellhound"
+                    const plain = b => b.replace(/\{[^}]+\}\s*/g, '').toLowerCase();
+                    const base = baseItems[takesBase].find(b => prev.names.has(b) || plain(b) === prev.word || [...prev.names].some(n => n.toLowerCase() === plain(b)));
+                    if (base) prev.fix[bases[takesBase]] = base;
+                    prev.names = new Set([takesBase]);
+                    prev.end = m.index + m[0].length;
+                    prev.word = word;
+                    continue;
+                }
+                if (self.test(before)) continue;
+                const n = (before.match(count) || [])[1];
+                anchors.push({ start: m.index, end: m.index + m[0].length, word, names: new Set(names), fix: {}, count: n ? (NUMBER_WORDS[n.toLowerCase()] || Number(n)) : 1 });
+            }
+            const found = [];
+            for (const { re, make } of markers) for (const m of sentence.matchAll(re)) found.push({ start: m.index, end: m.index + m[0].length, got: make(m) });
+            if (!anchors.length) {
+                // nobody named by species: a role, a form or a word like "someone" still brings someone in
+                const lone = [...sentence.matchAll(loneWords)].map(m => ({ start: m.index, end: m.index + m[0].length }))
+                    .concat(found.filter(f => f.got.form || f.got.tier).map(f => ({ start: f.start, end: f.end })))
+                    .sort((a, b) => a.start - b.start)
+                    .filter(a => !self.test(sentence.slice(0, a.start)));
+                if (lone.length) {
+                    const n = (sentence.slice(0, lone[0].start).match(count) || [])[1];
+                    anchors = [{ start: lone[0].start, end: lone[0].end, names: null, fix: {}, count: n ? (NUMBER_WORDS[n.toLowerCase()] || Number(n)) : 1 }];
+                }
+            }
+            if (!anchors.length) {
+                // "He's 25 and doesn't wipe." goes with the person before it
+                if (last && continues.test(sentence)) found.forEach(f => merge(last, f.got));
+                continue;
+            }
+            const made = anchors.map(a => ({ species: { names: a.names, forms: null }, tier: null, fix: { ...a.fix }, contains: {}, count: a.count, at: a }));
+            for (const f of found) {
+                let best = null, gap = Infinity;
+                for (const p of made) {
+                    const a = p.at;
+                    const g = f.end <= a.start ? a.start - f.end : f.start >= a.end ? f.start - a.end : 0;
+                    if (g < gap || (g === gap && f.end <= a.start)) {
+                        best = p;
+                        gap = g;
+                    }
+                }
+                merge(best, f.got);
+            }
+            for (const p of made) {
+                delete p.at;
+                for (let k = 0; k < p.count && people.length < max; k++) people.push({ ...p, fix: { ...p.fix } });
+                last = people[people.length - 1] || last;
+            }
+        }
+        return people;
+    }
+
+    const roll = spec.tierRoll;
+    return {
+        heading: spec.heading || '',
+        rows: spec.rows,
+        read,
+        tierFromRoll: ctx => {
+            if (!roll) return spec.rows.student ? 'student' : 'faculty';
+            const v = String(ctx.fill(`{${roll.generator}}`));
+            return Object.entries(roll.tiers).find(([, vals]) => [].concat(vals).includes(v))?.[0] || 'student';
+        },
+    };
+}
+
 export function compileCast(cast) {
     if (!cast || typeof cast !== 'object') throw new Error('Cast file is not an object');
     if (cast.format !== FORMAT) throw new Error(`Cast file format must be "${FORMAT}"`);
@@ -257,6 +443,13 @@ export function compileCast(cast) {
                 // template: true lets an item roll other generators, e.g. "{hellhoundBase} hellhound".
                 if (def.template) table.values.forEach(v => noteRefs(key, v));
                 gens[key] = ctx => {
+                    const want = ctx.person;
+                    if (want?.fix && key in want.fix) return def.template ? ctx.fill(want.fix[key]) : want.fix[key];
+                    const has = want?.contains?.[key];
+                    if (has) {
+                        const v = table.pickWhere(ctx.rng, x => has.every(t => x.toLowerCase().includes(t)));
+                        if (v !== undefined) return def.template ? ctx.fill(v) : v;
+                    }
                     const v = def.unique ? table.pickUnused(ctx.rng, ctx.used(def.unique, key)) : table.values[table.index(ctx.rng)];
                     return def.template ? ctx.fill(v) : v;
                 };
@@ -268,7 +461,10 @@ export function compileCast(cast) {
                 const values = [];
                 for (let v = from; v <= to; v += step) values.push([String(v), 1]);
                 const table = new Table(values, path);
-                gens[key] = ctx => (def.unique ? table.pickUnused(ctx.rng, ctx.used(def.unique, key)) : table.values[table.index(ctx.rng)]);
+                gens[key] = ctx => {
+                    if (ctx.person?.fix && key in ctx.person.fix) return String(ctx.person.fix[key]);
+                    return def.unique ? table.pickUnused(ctx.rng, ctx.used(def.unique, key)) : table.values[table.index(ctx.rng)];
+                };
                 break;
             }
             case 'choose': {
@@ -332,7 +528,15 @@ export function compileCast(cast) {
                 }
                 noteRefs(key, format, new Set(['form', 'species']));
                 gens[key] = ctx => {
-                    const [form, species] = table.values[table.index(ctx.rng)];
+                    const want = ctx.person?.species;
+                    let pick;
+                    if (want) {
+                        const fits = ([form, sp]) => (!want.forms || want.forms.has(form)) && (!want.names || want.names.has(sp));
+                        pick = table.pickWhere(ctx.rng, fits);
+                        // a form that species never has gives way to the species
+                        if (pick === undefined && want.names) pick = table.pickWhere(ctx.rng, ([, sp]) => want.names.has(sp));
+                    }
+                    const [form, species] = pick ?? table.values[table.index(ctx.rng)];
                     const name = expand[species] ? ctx.fill(expand[species]) : species;
                     return ctx.fill(format, { form, species: name });
                 };
@@ -462,9 +666,14 @@ export function compileCast(cast) {
     };
     Object.keys(defs).forEach(visit);
 
+    const requests = cast.requests ? compileRequests(cast.requests, defs, noteRefs) : null;
     cast.layout.forEach((item, n) => {
         const path = `layout[${n}]`;
         if (typeof item === 'string') return noteRefs(path, item);
+        if (item && item.requests === true) {
+            if (!requests) fail(path, 'a requests entry needs a "requests" section in the cast');
+            return;
+        }
         if (!item || typeof item !== 'object' || typeof item.item !== 'string') fail(path, 'must be text or a repeat block');
         if (!Number.isInteger(item.repeat) || item.repeat < 1) fail(path, 'repeat must be a whole number');
         noteRefs(path, item.item);
@@ -472,7 +681,8 @@ export function compileCast(cast) {
         noteRefs(path, item.suffix || '');
     });
 
-    function render(rng = cryptoRandom, vars = {}) {
+    function render(rng = cryptoRandom, vars = {}, { message = '' } = {}) {
+        const asked = requests && message ? requests.read(message) : [];
         const given = { player: 'the player', ...vars };
         const renderUsed = new Map();
         let lineUsed = new Map();
@@ -483,6 +693,7 @@ export function compileCast(cast) {
         let depth = 0;
         const ctx = {
             rng,
+            person: null,
             used: (scope, key) => bucket(scope === 'render' ? renderUsed : lineUsed, key),
             fill(tpl, locals = {}) {
                 if (++depth > MAX_DEPTH) throw new Error('Templates nest too deeply');
@@ -505,6 +716,21 @@ export function compileCast(cast) {
                 out.push(ctx.fill(item));
                 continue;
             }
+            if (item.requests === true) {
+                if (!asked.length) continue;
+                out.push(ctx.fill(requests.heading));
+                asked.forEach((person, n) => {
+                    lineUsed = new Map();
+                    const tier = person.tier || requests.tierFromRoll(ctx);
+                    ctx.person = person;
+                    try {
+                        out.push(ctx.fill(requests.rows[tier], { i: n + 1, ordinal: ordinal(n + 1) }));
+                    } finally {
+                        ctx.person = null;
+                    }
+                });
+                continue;
+            }
             const parts = [];
             for (let i = 1; i <= item.repeat; i++) parts.push(ctx.fill(item.item, { i, ordinal: ordinal(i) }));
             out.push(ctx.fill(item.prefix || '') + parts.join(item.join ?? '\n') + ctx.fill(item.suffix || ''));
@@ -518,5 +744,6 @@ export function compileCast(cast) {
         description: cast.description || '',
         macro: `castdice-${cast.id}`,
         render,
+        read: message => (requests ? requests.read(message) : []),
     };
 }

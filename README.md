@@ -103,3 +103,19 @@ how long and thick his cock is against you, and how big his ordinary burps, fart
 shit are against you. The settings are under `fits` in `feralShape` and `anthroShape`: raise a
 part's number and it comes out bigger against you at the same body size. Add `"weight"` to
 `player` to measure what comes out against your actual body instead of an ordinary build.
+
+## People your message asks for
+
+Every time a reply is generated, the extension reads your latest message first. When it asks
+for someone ("my roommate is a 25 year old samoyed who doesn't wipe his ass", "a feral bear",
+"four bears", "a Doberman hellhound protogen professor"), the dice get a Requested row for each
+person, rolled with what you said already in it: form, species or kind ("bear" rolls among the
+bears), student or professor, roommate, age, name, standing, wiping, orientation and build.
+Everything else on the row is rolled as usual, so swiping rolls a different bear. What it
+doesn't recognize ("punk rocker") is left for the narrator to add from your message.
+
+It reads words, not meaning, so it can't tell a new bear from one already in the story; a row
+nobody uses just goes unused. The words it knows are in the `requests` section of the cast
+file: species names and category words come from the species table and category lists, and
+`forms`, `tiers`, `people` and `fields` (patterns for age, name, wiping and so on) can be
+added to.

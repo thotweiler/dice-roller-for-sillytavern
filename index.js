@@ -29,12 +29,21 @@ function save() {
     ctx().saveSettingsDebounced();
 }
 
+/** The player's latest message: what the new people get fitted to. */
+function lastPlayerMessage() {
+    const chat = ctx().chat || [];
+    for (let i = chat.length - 1; i >= 0; i--) {
+        if (chat[i]?.is_user && !chat[i].is_system) return String(chat[i].mes || '');
+    }
+    return '';
+}
+
 function roll(id) {
     const s = settings();
     const cast = casts.get(id);
     if (!s.enabled || s.disabled.includes(id) || !cast) return '';
     try {
-        const text = cast.compiled.render(cryptoRandom, { player: ctx().name1 || 'the player' });
+        const text = cast.compiled.render(cryptoRandom, { player: ctx().name1 || 'the player' }, { message: lastPlayerMessage() });
         const list = recentRolls.get(id) ?? [];
         list.push(text);
         if (list.length > 12) list.shift();
@@ -236,7 +245,7 @@ function drawList() {
         };
         const source = cast.source === 'imported' && builtins.has(id) ? 'imported, replaces built-in' : cast.source;
         const buttons = [
-            button('Preview', 'fa-dice', () => show(`${cast.compiled.name}: preview roll (not sent)`, cast.compiled.render(cryptoRandom, { player: ctx().name1 || 'the player' }))),
+            button('Preview', 'fa-dice', () => show(`${cast.compiled.name}: preview roll (not sent)`, cast.compiled.render(cryptoRandom, { player: ctx().name1 || 'the player' }, { message: lastPlayerMessage() }))),
             button('Last roll', 'fa-clock-rotate-left', () => show(`${cast.compiled.name}: dice sent with the last reply`, lastSent.get(id) ?? 'Nothing sent yet this session.')),
             button('Export', 'fa-file-export', () => download(`${id}.json`, JSON.stringify(cast.json, null, 1))),
         ];
