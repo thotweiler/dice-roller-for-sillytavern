@@ -133,6 +133,38 @@ function templateKeys(tpl) {
     return [...String(tpl).matchAll(PLACEHOLDER)].map(m => m[1]);
 }
 
+/** A number, or [[weight, value], ...] read as a smooth line between those weights (on a log scale). */
+function curve(spec, path, name) {
+    if (typeof spec === 'number' && spec > 0) return () => spec;
+    if (!Array.isArray(spec) || !spec.length || !spec.every(p => Array.isArray(p) && p[0] > 0 && p[1] > 0)) {
+        fail(path, `${name} must be a positive number or a list of [weight, value] pairs`);
+    }
+    const pts = spec.map(([w, v]) => [Math.log(w), v]).sort((a, b) => a[0] - b[0]);
+    return w => {
+        const x = Math.log(w);
+        if (x <= pts[0][0]) return pts[0][1];
+        for (let i = 1; i < pts.length; i++) {
+            if (x <= pts[i][0]) {
+                const [x0, y0] = pts[i - 1], [x1, y1] = pts[i];
+                return y0 + ((y1 - y0) * (x - x0)) / (x1 - x0);
+            }
+        }
+        return pts[pts.length - 1][1];
+    };
+}
+
+/** 7.25 -> "7 ft 3 in", 1.5 -> "18 in", 12 -> "12 ft" */
+function feetText(ft) {
+    const inches = Math.round(ft * 12);
+    if (inches < 24) return `${inches} in`;
+    const f = Math.floor(inches / 12), i = inches % 12;
+    return i ? `${f} ft ${i} in` : `${f} ft`;
+}
+
+function commas(n) {
+    return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+}
+
 export function compileCast(cast) {
     if (!cast || typeof cast !== 'object') throw new Error('Cast file is not an object');
     if (cast.format !== FORMAT) throw new Error(`Cast file format must be "${FORMAT}"`);
@@ -143,18 +175,30 @@ export function compileCast(cast) {
     const defs = cast.generators || {};
     const gens = {};
 
+    let shapeOnly = null;
     const refs = new Map(); // generator -> generators it references, for cycle checks
     const noteRefs = (from, tpl, locals = RESERVED) => {
         for (const k of templateKeys(tpl)) {
             if (locals.has(k)) continue;
             if (!(k in defs)) fail(from, `refers to {${k}}, which is not a generator`);
+            if (shapeOnly?.has(k)) fail(from, `refers to {${k}}, which is only shape rules for other body rolls`);
             if (!refs.has(from)) refs.set(from, new Set());
             refs.get(from).add(k);
         }
     };
 
-    for (const [key, def] of Object.entries(defs)) {
+    // A body roll with no weight of its own is a shared set of shape rules that others copy with "like".
+    shapeOnly = new Set(Object.entries(defs).filter(([, d]) => d?.type === 'body' && !d.like && !d.weight).map(([k]) => k));
+
+    for (const [key, raw] of Object.entries(defs)) {
         const path = `generators.${key}`;
+        let def = raw;
+        if (raw?.like !== undefined) {
+            const base = defs[raw.like];
+            if (!base || base.type !== raw.type) fail(path, `like "${raw.like}" must name a generator of the same type`);
+            if (base.like !== undefined) fail(path, `like "${raw.like}" must name a generator that doesn't use like itself`);
+            def = { ...base, ...raw };
+        }
         if (!/^[A-Za-z][\w-]*$/.test(key) || RESERVED.has(key)) fail(path, 'is not a usable generator name');
         if (def.unique && !['render', 'line'].includes(def.unique)) fail(path, 'unique must be "render" or "line"');
         switch (def.type) {
@@ -241,6 +285,42 @@ export function compileCast(cast) {
                     const [form, species] = table.values[table.index(ctx.rng)];
                     const name = expand[species] ? ctx.fill(expand[species]) : species;
                     return ctx.fill(format, { form, species: name });
+                };
+                break;
+            }
+            case 'body': {
+                // Sizes worked out from a rolled weight:
+                // box (height x width x length) = weight / density; width and length are set relative to height.
+                if (shapeOnly.has(key)) {
+                    gens[key] = () => {
+                        throw new Error(`${key} is a set of shape rules; roll a body that uses "like": "${key}"`);
+                    };
+                    break;
+                }
+                if (typeof def.weight !== 'string' || !(def.weight in defs)) fail(path, 'weight must name a generator that rolls the weight');
+                if (!(typeof def.density === 'number' && def.density > 0)) fail(path, 'density must be a positive number (lb per cubic foot of the box)');
+                const width = curve(def.width, path, 'width');
+                const length = curve(def.length, path, 'length');
+                const vary = def.vary || {};
+                const parts = def.parts || {};
+                for (const [name, f] of Object.entries(parts)) {
+                    if (!(typeof f === 'number' && f > 0)) fail(path, `part "${name}" must be a positive fraction of height`);
+                }
+                const locals = new Set(['weight', 'height', 'width', 'length', ...Object.keys(parts)]);
+                const format = def.format || '{weight} lb, {height} tall, {width} wide, {length} long';
+                noteRefs(key, format, locals);
+                if (!refs.has(key)) refs.set(key, new Set());
+                refs.get(key).add(def.weight);
+                const jitter = (rng, v) => 1 + (v || 0) * (2 * rng() - 1);
+                gens[key] = ctx => {
+                    const w = Number(String(gens[def.weight](ctx)).replace(/,/g, ''));
+                    if (!(w > 0)) throw new Error(`${key}: weight roll "${w}" is not a number`);
+                    const rw = width(w) * jitter(ctx.rng, vary.width);
+                    const rl = length(w) * jitter(ctx.rng, vary.length);
+                    const h = Math.cbrt(w / def.density / (rw * rl));
+                    const out = { weight: commas(w), height: feetText(h), width: feetText(h * rw), length: feetText(h * rl) };
+                    for (const [name, f] of Object.entries(parts)) out[name] = feetText(h * f);
+                    return ctx.fill(format, out);
                 };
                 break;
             }

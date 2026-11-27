@@ -59,9 +59,29 @@ Generator types:
   e.g. `" at {hyperTimes} times their weight a day"`.
 - `species`: `items` maps each species to a weight per form, e.g. `{"anthro": 11, "feral": 11}`;
   the result is `{form} {species}`. `expand` rolls a base for species that need one.
+- `body`: sizes worked out from a rolled weight. `weight` names the generator that rolls it.
+  The box (height x width x length) holds `weight / density` cubic feet. `width` and `length`
+  are each divided by height, either one number or `[[weight, value], ...]` points with a smooth
+  line between them. `vary` lets each body differ by up to that fraction. `parts` are fractions of
+  height (paw, head). `"like": "otherBody"` copies another body's rules, so several share one set.
 
 `"unique": "line"` keeps a list from repeating within one line (1st, 2nd and 3rd differ) and
 `"unique": "render"` keeps it from repeating anywhere in the block (names). When a list is shorter
 than the line, it starts over.
 
 Weights are relative: an item at 10 comes up twice as often as one at 5.
+
+## Changing feral sizes in the Millennium cast
+
+Both student and faculty ferals use the rules in `feralShape`, at the top of
+`casts/millennium.json`. Change a number there, then upload the file and update the extension
+(or use **Import cast file**). The weights rolled are v15's; only the sizes are worked out.
+
+- `density`: pounds per cubic foot of the shoulder height x width x length box. 52 matches a
+  350,000 lb feral at 15 x 18 x 25 ft. Lower it to make everyone bigger for the same weight:
+  35 makes them about 14% bigger in every direction.
+- `width`: width divided by shoulder height, at 4,000, 350,000 and 600,000 lb, rising smoothly
+  in between. Higher means more of the weight goes into width instead of height.
+- `length`: length divided by shoulder height.
+- `vary`: how far one body can differ from those (0.08 = 8%).
+- `parts`: paw and head as fractions of shoulder height.
