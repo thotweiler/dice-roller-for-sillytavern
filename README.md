@@ -64,6 +64,14 @@ Generator types:
   are each divided by height, either one number or `[[weight, value], ...]` points with a smooth
   line between them. `vary` lets each body differ by up to that fraction. `parts` are fractions of
   height (paw, head). `"like": "otherBody"` copies another body's rules, so several share one set.
+  `"source": "someList"` takes a ready-made size line from a list instead of working one out.
+  `fits` adds how the body compares to the player, measured against `player.height` at the top
+  of the cast file, with `{player}` filled in from your persona's name. Each part has a `takes`:
+  `reach` (where he comes up to), `into` (a crack, armpit or fupa: how far in he goes, by its
+  `depth`, plus "all of him lengthwise" when its `length` is longer than he is), `mouth`, `hole`,
+  `cover` (hands, footpaws, balls), `cock` (its `length` and `thickness`), or `gas`, `liquid`
+  and `solid` for what comes out, sized by `per`: the liters a 155 lb body puts out at once,
+  scaled by the body's weight. Sizes are fractions of the body's height or width.
 
 `"unique": "line"` keeps a list from repeating within one line (1st, 2nd and 3rd differ) and
 `"unique": "render"` keeps it from repeating anywhere in the block (names). When a list is shorter
@@ -85,3 +93,13 @@ Both student and faculty ferals use the rules in `feralShape`, at the top of
 - `length`: length divided by shoulder height.
 - `vary`: how far one body can differ from those (0.08 = 8%).
 - `parts`: paw and head as fractions of shoulder height.
+
+## Next to you
+
+Every Student and Faculty body, anthro and feral, ends with a "next to" list worked out from its
+numbers against `player.height` (5 ft unless you change it): where you come up to on him, what
+of you his mouth, asshole, crack, armpits or leg pits, fupa, hands, footpaws and balls take in,
+how long and thick his cock is against you, and how big his ordinary burps, farts, piss, cum and
+shit are against you. The settings are under `fits` in `feralShape` and `anthroShape`: raise a
+part's number and it comes out bigger against you at the same body size. Add `"weight"` to
+`player` to measure what comes out against your actual body instead of an ordinary build.

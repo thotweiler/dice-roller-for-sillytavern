@@ -5,7 +5,7 @@ export const FORMAT = 'cast-generator/1';
 
 // {key} is a roll. {{anything}} is left alone so SillyTavern macros pass through.
 const PLACEHOLDER = /(?<!\{)\{([A-Za-z][\w-]*)\}(?!\})/g;
-const RESERVED = new Set(['i', 'ordinal']);
+const RESERVED = new Set(['i', 'ordinal', 'player']);
 const MAX_DEPTH = 8;
 
 export function cryptoRandom() {
@@ -161,6 +161,54 @@ function feetText(ft) {
     return i ? `${f} ft ${i} in` : `${f} ft`;
 }
 
+// How a body compares to the player, by a measure as a fraction of the player's height
+// (or, for what comes out of a body, of the player's volume). Each rung applies below its number;
+// the last covers everything bigger. Phrases are written for one part ("takes"); a part marked
+// plural gets the plural verb ("take").
+const LADDERS = {
+    // where the player comes up to: his height divided by theirs
+    reachAnthro: [[0.3, 'comes up to his knee'], [0.45, 'comes up to his thigh'], [0.55, 'comes up to his crotch'], [0.64, 'comes up to his gut'],
+        [0.74, 'comes up to his chest'], [0.83, 'comes up to his shoulder'], [0.92, 'comes up to his chin'], [1.05, 'comes up to his eyes'], [Infinity, 'stands over his head']],
+    reachFeral: [[0.25, 'comes up to his wrist'], [0.5, 'comes up to his elbow'], [0.75, 'comes up to his chest'], [1, 'comes up to his shoulder'],
+        [1.3, 'looks over his back'], [Infinity, 'stands well over his back']],
+    // a crack, an armpit or leg pit, a fupa: how far in he goes, head first
+    into: [[0.08, 'takes his face'], [0.16, 'takes his head'], [0.3, 'takes his head and shoulders'], [1, 'takes his upper body'], [Infinity, 'takes all of him']],
+    // a mouth: how wide it opens
+    mouth: [[0.12, 'takes his mouth and nose'], [0.2, 'takes his face'], [0.3, 'takes his head'], [0.5, 'takes his head and shoulders'], [0.9, 'takes his upper body'], [Infinity, 'takes all of him']],
+    // an asshole: how wide it is
+    hole: [[0.06, 'takes only his tongue'], [0.12, 'covers his mouth and nose'], [0.16, 'covers his face'], [Infinity, 'swallows his head']],
+    // a hand, a footpaw, balls: how much of him it covers
+    cover: [[0.2, 'covers his face'], [0.75, 'covers his head'], [Infinity, 'covers all of him']],
+    // a cock: its length and its thickness
+    length: [[0.13, 'as long as his hand'], [0.22, 'as long as his forearm'], [0.42, 'as long as his arm'], [0.6, 'as long as his leg'], [1.05, 'nearly as long as he is tall'], [Infinity, 'longer than he is tall']],
+    thickness: [[0.04, 'as thick as his wrist'], [0.06, 'as thick as his forearm'], [0.085, 'as thick as his calf'], [0.13, 'as thick as his thigh'], [0.22, 'as thick as his waist'], [Infinity, 'thicker than his whole body']],
+    // what comes out of a body, by volume against his whole body's volume
+    gas: [[0.05, 'is as big as his face'], [0.12, 'is as big as his head'], [0.3, 'is as big as his head and shoulders'], [0.6, 'is as big as his upper body'], [1.3, 'is as big as all of him'],
+        [3, 'is twice his size'], [6, 'is four times his size'], [15, 'is ten times his size'], [Infinity, 'would fill a room']],
+    liquid: [[0.0005, 'is a mouthful'], [0.002, 'is a few mouthfuls'], [0.01, 'is more than he can swallow'], [0.06, 'would soak his head and chest'], [0.3, 'would soak him head to toe'],
+        [0.7, 'would soak him head to toe and puddle all around him'], [1.5, "is about his own body's worth"], [4, 'would fill a tub around him'], [Infinity, "is several tubs' worth"]],
+    solid: [[0.01, 'is a handful'], [0.05, 'would cover his face'], [0.15, 'would bury his head'], [0.5, 'would bury his upper body'], [1.5, 'would bury all of him'], [Infinity, 'is a pile taller than he is']],
+};
+
+function rung(ladder, x) {
+    return ladder.find(([upTo]) => x < upTo)[1];
+}
+
+/** "8,550 lb, 7 ft 3 in tall, 6 ft 1 in wide, ..." -> { weight, height, width, length } in pounds and feet */
+function readSize(text) {
+    const feet = t => {
+        const m = /^(?:(\d+) ft)?\s*(?:(\d+) in)?$/.exec(t.trim());
+        return m && (m[1] || m[2]) ? Number(m[1] || 0) + Number(m[2] || 0) / 12 : NaN;
+    };
+    const grab = re => (re.exec(text) || [])[1];
+    return {
+        weight: Number((grab(/^([\d,]+) lb/) || '').replace(/,/g, '')),
+        height: feet(grab(/lb, (.+?) tall/) || ''),
+        width: feet(grab(/, ([^,]+?) wide/) || ''),
+        length: feet(grab(/wide, ([^,]+?) long/) || ''),
+    };
+}
+
 function commas(n) {
     return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 }
@@ -175,6 +223,8 @@ export function compileCast(cast) {
     const defs = cast.generators || {};
     const gens = {};
 
+    const playerHeight = cast.player?.height ?? 5;
+    if (!(typeof playerHeight === 'number' && playerHeight > 0)) throw new Error('player.height must be a number of feet');
     let shapeOnly = null;
     const refs = new Map(); // generator -> generators it references, for cycle checks
     const noteRefs = (from, tpl, locals = RESERVED) => {
@@ -188,7 +238,7 @@ export function compileCast(cast) {
     };
 
     // A body roll with no weight of its own is a shared set of shape rules that others copy with "like".
-    shapeOnly = new Set(Object.entries(defs).filter(([, d]) => d?.type === 'body' && !d.like && !d.weight).map(([k]) => k));
+    shapeOnly = new Set(Object.entries(defs).filter(([, d]) => d?.type === 'body' && !d.like && !d.weight && !d.source).map(([k]) => k));
 
     for (const [key, raw] of Object.entries(defs)) {
         const path = `generators.${key}`;
@@ -297,6 +347,78 @@ export function compileCast(cast) {
                     };
                     break;
                 }
+                const fits = def.fits;
+                const ladders = { ...LADDERS, ...(cast.ladders || {}) };
+                const KINDS = {
+                    reach: ['ladder'], into: ['depth', 'length?'], mouth: ['size'], hole: ['size'], cover: ['size'],
+                    cock: ['length', 'thickness'], gas: ['per'], liquid: ['per'], solid: ['per'],
+                };
+                let fitParts = [];
+                if (fits) {
+                    if (!Array.isArray(fits.parts)) fail(path, 'fits.parts must be a list');
+                    fitParts = fits.parts.map((f, n) => {
+                        const at = `${path}.fits.parts[${n}]`;
+                        if (typeof f.part !== 'string' || !KINDS[f.takes]) fail(at, `needs a part name and takes: ${Object.keys(KINDS).join(', ')}`);
+                        const measure = name => {
+                            const spec = f[name];
+                            if (spec === undefined) return null;
+                            const [[of, frac]] = Object.entries(spec);
+                            if (!['height', 'width', 'length'].includes(of) || !(frac > 0)) fail(at, `${name} must be like {"width": 0.25}`);
+                            return dims => dims[of] * frac;
+                        };
+                        const need = name => measure(name) || fail(at, `needs ${name}`);
+                        const ladder = name => ladders[name] || fail(at, `there is no ladder called "${name}"`);
+                        switch (f.takes) {
+                            case 'reach': return { ...f, ladder: ladder(f.ladder), size: dims => dims.height };
+                            case 'into': return { ...f, ladder: ladder('into'), size: need('depth'), long: measure('length') };
+                            case 'cock': return { ...f, size: need('length'), thick: need('thickness') };
+                            case 'gas': case 'liquid': case 'solid':
+                                if (!(f.per > 0)) fail(at, 'per must be the liters a 155 lb body puts out at once');
+                                return { ...f, ladder: ladder(f.takes) };
+                            default: return { ...f, ladder: ladder(f.takes), size: need('size') };
+                        }
+                    });
+                    noteRefs(key, fits.label || '');
+                }
+                // The player's volume in cubic feet: from player.weight if given, otherwise from his height.
+                const playerVolume = cast.player?.weight > 0 ? cast.player.weight / 62.4 : 0.016 * playerHeight ** 3;
+                const plural = text => text.replace(/^(\w+?)s\b/, '$1');
+                const fitText = (ctx, dims) => {
+                    if (!fits) return '';
+                    const you = playerHeight;
+                    const name = ctx.fill('{player}');
+                    const said = fitParts.map(p => {
+                        let r;
+                        if (p.takes === 'reach') return `${name} ${rung(p.ladder, you / p.size(dims))}`;
+                        if (p.takes === 'cock') {
+                            return `${p.part} ${rung(ladders.length, p.size(dims) / you)} and ${rung(ladders.thickness, p.thick(dims) / you)}`;
+                        }
+                        if (['gas', 'liquid', 'solid'].includes(p.takes)) {
+                            const cubicFeet = (p.per * dims.weight) / 155 / 28.317;
+                            r = rung(p.ladder, cubicFeet / playerVolume);
+                        } else {
+                            r = rung(p.ladder, p.size(dims) / you);
+                            if (p.long && p.long(dims) >= you && p.size(dims) >= 0.2 * you && !r.endsWith('all of him')) r += ' deep or all of him lengthwise';
+                        }
+                        return `${p.part} ${p.plural ? plural(r) : r}`;
+                    });
+                    return `; ${ctx.fill(fits.label || 'next to {player}')}: ${said.join(', ')}`;
+                };
+                if (!refs.has(key)) refs.set(key, new Set());
+
+                if (def.source !== undefined) {
+                    // A ready-made size line from a list; only the fits are worked out.
+                    if (typeof def.source !== 'string' || !(def.source in defs)) fail(path, 'source must name a generator that rolls a size line');
+                    refs.get(key).add(def.source);
+                    gens[key] = ctx => {
+                        const line = String(gens[def.source](ctx));
+                        const dims = readSize(line);
+                        if (!(dims.height > 0 && dims.width > 0 && dims.weight > 0)) throw new Error(`${key}: can't read weight, height and width from "${line}"`);
+                        return line + fitText(ctx, dims);
+                    };
+                    break;
+                }
+
                 if (typeof def.weight !== 'string' || !(def.weight in defs)) fail(path, 'weight must name a generator that rolls the weight');
                 if (!(typeof def.density === 'number' && def.density > 0)) fail(path, 'density must be a positive number (lb per cubic foot of the box)');
                 const width = curve(def.width, path, 'width');
@@ -309,7 +431,6 @@ export function compileCast(cast) {
                 const locals = new Set(['weight', 'height', 'width', 'length', ...Object.keys(parts)]);
                 const format = def.format || '{weight} lb, {height} tall, {width} wide, {length} long';
                 noteRefs(key, format, locals);
-                if (!refs.has(key)) refs.set(key, new Set());
                 refs.get(key).add(def.weight);
                 const jitter = (rng, v) => 1 + (v || 0) * (2 * rng() - 1);
                 gens[key] = ctx => {
@@ -320,7 +441,7 @@ export function compileCast(cast) {
                     const h = Math.cbrt(w / def.density / (rw * rl));
                     const out = { weight: commas(w), height: feetText(h), width: feetText(h * rw), length: feetText(h * rl) };
                     for (const [name, f] of Object.entries(parts)) out[name] = feetText(h * f);
-                    return ctx.fill(format, out);
+                    return ctx.fill(format, out) + fitText(ctx, { weight: w, height: h, width: h * rw, length: h * rl });
                 };
                 break;
             }
@@ -351,7 +472,8 @@ export function compileCast(cast) {
         noteRefs(path, item.suffix || '');
     });
 
-    function render(rng = cryptoRandom) {
+    function render(rng = cryptoRandom, vars = {}) {
+        const given = { player: 'the player', ...vars };
         const renderUsed = new Map();
         let lineUsed = new Map();
         const bucket = (map, key) => {
@@ -367,6 +489,7 @@ export function compileCast(cast) {
                 try {
                     return String(tpl).replace(PLACEHOLDER, (whole, k) => {
                         if (k in locals) return String(locals[k]);
+                        if (k in given) return String(given[k]);
                         if (gens[k]) return gens[k](ctx);
                         return whole;
                     });
