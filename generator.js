@@ -560,7 +560,7 @@ export function compileCast(cast) {
                         for (const b of blocks[i]) blocked.add(b);
                     }
                     // Do not accidentally strand a slot by drawing a mutually exclusive
-                    // option first. Only needed for requests, leaving legacy rolls unchanged.
+                    // option first. Opt-in fields also preserve counts on ordinary rolls.
                     function canFill(available, need) {
                         if (need <= 0) return true;
                         if (available.length < need) return false;
@@ -571,14 +571,16 @@ export function compileCast(cast) {
                         }
                         return false;
                     }
+                    const fullCount = requested.length > 0 || Boolean(cast.requests?.tagFields?.[key]);
                     let target = count;
-                    if (requested.length) {
+                    if (fullCount) {
                         const available = entries.map((_, i) => i).filter(i => !blocked.has(i));
                         while (target && !canFill(available, target)) target--;
+                        if (target < count) console.warn('[Cast Generator] ' + key + ': only ' + target + ' of ' + count + ' random slots can be filled with compatible entries.');
                     }
                     for (let n = 0; n < target; n++) {
                         const available = entries.map((_, i) => i).filter(i => !blocked.has(i));
-                        const eligible = new Set(requested.length ? available.filter(i =>
+                        const eligible = new Set(fullCount && target - n > 1 && (def.exclusive || []).length ? available.filter(i =>
                             canFill(available.filter(j => j !== i && !blocks[i].has(j)), target - n - 1)
                         ) : available);
                         let total = 0;
