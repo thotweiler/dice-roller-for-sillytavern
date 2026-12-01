@@ -326,17 +326,22 @@ function compileRequests(spec, defs, noteRefs) {
         const patterns = config.patterns || ['\\b' + escapeRe(key) + '\\s*:\\s*([^.;!?\n]+)'];
         for (const pattern of patterns) {
             markers.push({
-                re: new RegExp(pattern, 'gi'),
-                make: m => {
+                re: new RegExp(pattern, 'gdi'),
+                scan: m => {
                     const fragment = m[1] || '';
+                    const offset = m.indices[1]?.[0] ?? m.index;
                     const hits = [];
                     for (const hit of fragment.matchAll(matchTag)) {
                         const before = fragment.slice(0, hit.index);
                         if (/\b(?:not|never|no|without|isn't|doesn't like)\s+(?:a\s+|an\s+|very\s+)?$/i.test(before)) continue;
-                        hits.push(words.get(hit[1].toLowerCase()));
+                        const value = words.get(hit[1].toLowerCase());
+                        hits.push({
+                            start: offset + hit.index,
+                            end: offset + hit.index + hit[0].length,
+                            got: mode === 'append' ? { add: { [key]: [value] } } : { fix: { [key]: value } },
+                        });
                     }
-                    if (!hits.length) return {};
-                    return mode === 'append' ? { add: { [key]: hits } } : { fix: { [key]: hits[hits.length - 1] } };
+                    return hits;
                 },
             });
         }
@@ -384,7 +389,11 @@ function compileRequests(spec, defs, noteRefs) {
                 anchors.push({ start: m.index, end: m.index + m[0].length, word, names: new Set(names), fix: {}, count: n ? (NUMBER_WORDS[n.toLowerCase()] || Number(n)) : 1 });
             }
             const found = [];
-            for (const { re, make } of markers) for (const m of sentence.matchAll(re)) found.push({ start: m.index, end: m.index + m[0].length, got: make(m) });
+            for (const { re, make, scan } of markers) for (const m of sentence.matchAll(re)) {
+                if (scan) found.push(...scan(m));
+                else found.push({ start: m.index, end: m.index + m[0].length, got: make(m) });
+            }
+            if (spec.tagFields) found.sort((a, b) => a.start - b.start || a.end - b.end);
             if (!anchors.length) {
                 // nobody named by species: a role, a form or a word like "someone" still brings someone in
                 const lone = [...sentence.matchAll(loneWords)].map(m => ({ start: m.index, end: m.index + m[0].length }))
