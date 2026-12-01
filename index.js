@@ -5,7 +5,8 @@ import { compileCast, cryptoRandom } from './generator.js';
 
 const MODULE = 'castGenerator';
 const BASE = new URL('.', import.meta.url);
-const DEFAULTS = { enabled: true, disabled: [], imported: [] };
+const DEFAULTS = { enabled: true, disabled: [], imported: [], activeId: '', labels: [] };
+let busy = true;
 
 /** id -> { compiled, json, source: 'built-in' | 'imported', file?, path?, error? } */
 const casts = new Map();
@@ -40,6 +41,8 @@ function lastPlayerMessage() {
 
 function roll(id) {
     const s = settings();
+    // Preserve the named macro of any older cast whose ID is active.
+    if (id === 'active' && !casts.has(id)) id = s.activeId;
     const cast = casts.get(id);
     if (!s.enabled || s.disabled.includes(id) || !cast) return '';
     try {
@@ -102,6 +105,7 @@ function noteSent({ chat, dryRun }) {
 
 function registerAll() {
     for (const id of casts.keys()) registerMacro(id);
+    registerMacro('active');
 }
 
 async function fetchJson(url) {
@@ -147,8 +151,10 @@ async function loadAll() {
         }
     }
     for (const id of new Set([...inNew, ...inLegacy])) {
-        if (!casts.has(id)) unregisterMacro(id);
+        if (id !== 'active' && !casts.has(id)) unregisterMacro(id);
     }
+    registerAll();
+    ensureSelection();
     drawList();
 }
 
@@ -159,6 +165,53 @@ function toBase64(text) {
     return btoa(bin);
 }
 
+function castName(id, cast) {
+    return settings().labels.find(x => x.id === id)?.name || cast.compiled.name;
+}
+
+function sortedCasts() {
+    return [...casts].sort((a, b) => castName(a[0], a[1]).localeCompare(castName(b[0], b[1])) || a[0].localeCompare(b[0]));
+}
+
+function ensureSelection() {
+    const s = settings();
+    // Preserve the saved ID if its file temporarily fails to load.
+    if (!s.activeId && casts.size) {
+        s.activeId = sortedCasts()[0][0];
+        save();
+    }
+}
+
+function selectCast(id) {
+    settings().activeId = id;
+    save();
+    const out = document.querySelector('.castgen-output');
+    if (out) out.hidden = true;
+    drawList();
+}
+
+function uniqueId(base) {
+    const used = new Set([...casts.keys(), ...builtins.keys(), ...settings().imported.map(x => x.id), 'active']);
+    let id = base;
+    for (let n = 2; used.has(id); n++) id = base + '-' + n;
+    return id;
+}
+
+async function withAction(fn) {
+    if (busy) return;
+    busy = true;
+    const select = document.getElementById('castgen_active');
+    if (select) select.disabled = true;
+    try {
+        await fn();
+    } catch (e) {
+        toastr.error(e.message, 'Cast Generator');
+    } finally {
+        busy = false;
+        drawList();
+    }
+}
+
 async function importFile(file) {
     const text = await file.text();
     let json;
@@ -167,7 +220,12 @@ async function importFile(file) {
     } catch (e) {
         throw new Error(`Not valid JSON: ${e.message}`);
     }
-    const compiled = compileCast(json); // check it before storing anything
+    const original = compileCast(json);
+    return storeNewCast({ ...json, id: uniqueId(original.id) });
+}
+
+async function storeNewCast(json) {
+    const compiled = compileCast(json);
     const res = await fetch('/api/files/upload', {
         method: 'POST',
         headers: ctx().getRequestHeaders(),
@@ -176,8 +234,10 @@ async function importFile(file) {
     if (!res.ok) throw new Error(`Upload failed: ${await res.text()}`);
     const { path } = await res.json();
     const s = settings();
-    s.imported = s.imported.filter(x => x.id !== compiled.id);
     s.imported.push({ id: compiled.id, path });
+    s.disabled = s.disabled.filter(x => x !== compiled.id);
+    s.labels = s.labels.filter(x => x.id !== compiled.id);
+    s.activeId = compiled.id;
     save();
     await loadAll();
     return compiled;
@@ -188,6 +248,13 @@ async function removeImported(id) {
     const item = s.imported.find(x => x.id === id);
     if (!item) return;
     s.imported = s.imported.filter(x => x.id !== id);
+    s.labels = s.labels.filter(x => x.id !== id);
+    if (!builtins.has(id)) {
+        s.disabled = s.disabled.filter(x => x !== id);
+        if (s.activeId === id) s.activeId = '';
+    }
+    recentRolls.delete(id);
+    lastSent.delete(id);
     save();
     await fetch('/api/files/delete', {
         method: 'POST',
@@ -223,9 +290,23 @@ function drawList() {
     const list = document.getElementById('castgen_list');
     if (!list) return;
     const s = settings();
+    const select = document.getElementById('castgen_active');
+    const entries = sortedCasts();
+    select.replaceChildren();
+    if (!casts.has(s.activeId)) {
+        select.append(el('option', { value: s.activeId, textContent: s.activeId ? 'Unavailable: ' + s.activeId : 'No casts loaded' }));
+    }
+    for (const [id, cast] of entries) {
+        select.append(el('option', { value: id, textContent: castName(id, cast) + ' (' + id + ')' }));
+    }
+    select.value = s.activeId;
+    select.disabled = busy || !entries.length;
+    const alias = document.getElementById('castgen_active_macro');
+    alias.textContent = casts.has('active') ? 'Active macro unavailable: a legacy cast uses the ID active. Use its individual macro instead.' : '{{castdice-active}}';
+    alias.title = casts.has('active') ? '' : 'Copy active cast macro';
     list.replaceChildren();
     if (!casts.size) list.append(el('div', { className: 'castgen-empty', textContent: 'No casts loaded.' }));
-    for (const [id, cast] of [...casts].sort((a, b) => a[1].compiled.name.localeCompare(b[1].compiled.name))) {
+    for (const [id, cast] of entries.filter(([id]) => id === s.activeId)) {
         const macro = `{{castdice-${id}}}`;
         const on = el('input', { type: 'checkbox', checked: !s.disabled.includes(id), title: 'Roll this cast' });
         on.addEventListener('change', () => {
@@ -240,19 +321,38 @@ function drawList() {
         });
         const button = (label, icon, fn) => {
             const b = el('div', { className: 'menu_button menu_button_icon', title: label }, el('i', { className: `fa-solid ${icon}` }), el('span', { textContent: label }));
-            b.addEventListener('click', fn);
+            b.addEventListener('click', () => { if (!busy) fn(); });
             return b;
         };
         const source = cast.source === 'imported' && builtins.has(id) ? 'imported, replaces built-in' : cast.source;
+        const name = castName(id, cast);
         const buttons = [
-            button('Preview', 'fa-dice', () => show(`${cast.compiled.name}: preview roll (not sent)`, cast.compiled.render(cryptoRandom, { player: ctx().name1 || 'the player' }, { message: lastPlayerMessage() }))),
-            button('Last roll', 'fa-clock-rotate-left', () => show(`${cast.compiled.name}: dice sent with the last reply`, lastSent.get(id) ?? 'Nothing sent yet this session.')),
-            button('Export', 'fa-file-export', () => download(`${id}.json`, JSON.stringify(cast.json, null, 1))),
+            button('Save as', 'fa-copy', () => withAction(async () => {
+                const label = window.prompt('Name for the new cast', name + ' (copy)');
+                if (!label?.trim()) return;
+                const copy = await storeNewCast({ ...cast.json, id: uniqueId(id), name: label.trim() });
+                toastr.success(copy.name + ' saved');
+            })),
+            button('Rename', 'fa-pen', () => {
+                const label = window.prompt('Cast display name', name);
+                if (!label?.trim()) return;
+                s.labels = s.labels.filter(x => x.id !== id);
+                s.labels.push({ id, name: label.trim() });
+                save();
+                drawList();
+            }),
+            button('Preview', 'fa-dice', () => show(`${name}: preview roll (not sent)`, cast.compiled.render(cryptoRandom, { player: ctx().name1 || 'the player' }, { message: lastPlayerMessage() }))),
+            button('Last roll', 'fa-clock-rotate-left', () => show(`${name}: dice sent with the last reply`, lastSent.get(id) ?? 'Nothing sent yet this session.')),
+            button('Export', 'fa-file-export', () => download(`${id}.json`, JSON.stringify({ ...cast.json, name }, null, 1))),
         ];
-        if (cast.source === 'imported') buttons.push(button('Remove', 'fa-trash-can', () => removeImported(id)));
+        if (cast.source === 'imported') buttons.push(button('Delete', 'fa-trash-can', () => withAction(async () => {
+            if (!window.confirm('Delete the saved cast "' + name + '"?' + (builtins.has(id) ? ' The built-in version will remain.' : ''))) return;
+            await removeImported(id);
+            toastr.info('Cast removed');
+        })));
         list.append(el('div', { className: 'castgen-cast' },
             el('div', { className: 'castgen-head' },
-                el('label', { className: 'checkbox_label' }, on, el('b', { textContent: cast.compiled.name })),
+                el('label', { className: 'checkbox_label' }, on, el('b', { textContent: name })),
                 el('small', { textContent: source })),
             code,
             cast.compiled.description ? el('div', { className: 'castgen-desc', textContent: cast.compiled.description }) : '',
@@ -271,6 +371,9 @@ function drawPanel() {
     </div>
     <div class="inline-drawer-content">
       <label class="checkbox_label" title="Off: every cast macro comes out blank"><input type="checkbox" id="castgen_enabled"> <span>Roll dice</span></label>
+      <label for="castgen_active">Active cast</label>
+      <select id="castgen_active" class="text_pole" disabled></select>
+      <div><small>Macro for the selected cast:</small> <code class="castgen-macro" id="castgen_active_macro" role="button" tabindex="0">{{castdice-active}}</code></div>
       <div id="castgen_list"></div>
       <div class="castgen-buttons">
         <div class="menu_button menu_button_icon" id="castgen_import"><i class="fa-solid fa-file-import"></i><span>Import cast file</span></div>
@@ -293,23 +396,35 @@ function drawPanel() {
         s.enabled = enabled.checked;
         save();
     });
+    const select = document.getElementById('castgen_active');
+    select.addEventListener('change', () => { if (!busy && casts.has(select.value)) selectCast(select.value); });
+    const activeMacro = document.getElementById('castgen_active_macro');
+    async function copyActive() {
+        if (casts.has('active')) return;
+        try {
+            await navigator.clipboard.writeText('{{castdice-active}}');
+            toastr.info('{{castdice-active}} copied');
+        } catch {
+            toastr.info('Copy {{castdice-active}} into your preset.');
+        }
+    }
+    activeMacro.addEventListener('click', copyActive);
+    activeMacro.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); copyActive(); } });
     const file = document.getElementById('castgen_file');
-    document.getElementById('castgen_import').addEventListener('click', () => file.click());
+    document.getElementById('castgen_import').addEventListener('click', () => { if (!busy) file.click(); });
     file.addEventListener('change', async () => {
         const f = file.files?.[0];
         file.value = '';
         if (!f) return;
-        try {
+        await withAction(async () => {
             const c = await importFile(f);
-            toastr.success(`Use {{castdice-${c.id}}} in a prompt`, `${c.name} imported`);
-        } catch (e) {
-            toastr.error(e.message, 'Cast file not imported');
-        }
+            toastr.success(`Use {{castdice-${c.id}}} or the active cast macro in a prompt`, `${c.name} imported`);
+        });
     });
-    document.getElementById('castgen_reload').addEventListener('click', async () => {
+    document.getElementById('castgen_reload').addEventListener('click', () => withAction(async () => {
         await loadAll();
         toastr.info(`${casts.size} cast${casts.size === 1 ? '' : 's'} loaded`);
-    });
+    }));
     document.getElementById('castgen_close').addEventListener('click', () => {
         document.querySelector('.castgen-output').hidden = true;
     });
@@ -318,7 +433,12 @@ function drawPanel() {
 jQuery(async () => {
     settings();
     drawPanel();
-    await loadAll();
+    try {
+        await loadAll();
+    } finally {
+        busy = false;
+        drawList();
+    }
     const { eventSource, eventTypes } = ctx();
     eventSource.on(eventTypes.GENERATION_STARTED, registerAll);
     eventSource.on(eventTypes.CHAT_COMPLETION_PROMPT_READY, noteSent);
