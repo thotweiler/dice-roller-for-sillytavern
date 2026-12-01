@@ -20,8 +20,12 @@ time SillyTavern builds the prompt. The Millennium University cast writes the sa
 - **Preview** rolls once and shows it. Nothing is sent.
 - **Last roll** shows the dice that went out with the last reply.
 - **Export** saves the cast file.
-- **Import cast file** adds a cast without touching the extension folder. It is stored in
-  SillyTavern's user files, and replaces a built-in cast with the same id.
+- **Active cast** selects a saved cast. The selection is remembered in SillyTavern settings.
+- `{{castdice-active}}` rolls the selected cast; existing `{{castdice-<id>}}` macros still roll their named casts.
+- **Import cast file** saves a cast in SillyTavern's user files and selects it. If the ID already exists, a numbered ID is assigned instead of overwriting the saved cast.
+- **Save as** duplicates the selected cast under a new name and ID.
+- **Rename** changes its display name without changing the macro ID.
+- **Delete** removes an imported cast after confirmation. Built-in casts remain available.
 - **Reload casts** rereads the files after you edit them.
 
 ## Cast files
@@ -83,7 +87,7 @@ Weights are relative: an item at 10 comes up twice as often as one at 5.
 
 Both student and faculty ferals use the rules in `feralShape`, at the top of
 `casts/millennium.json`. Change a number there, then upload the file and update the extension
-(or use **Import cast file**). The weights rolled are v15's; only the sizes are worked out.
+(or use **Import cast file** and select the new copy with the active macro). The weights rolled are v15's; only the sizes are worked out.
 
 - `density`: pounds per cubic foot of the shoulder height x width x length box. 52 matches a
   350,000 lb feral at 15 x 18 x 25 ft. Lower it to make everyone bigger for the same weight:
