@@ -305,6 +305,42 @@ function compileRequests(spec, defs, noteRefs) {
             if (!defs[k]) fail(path, `field "${f.match}" names "${k}", which is not a generator`);
         }
     }
+    // Optional cast-defined closed vocabulary. A pattern's first capture is the
+    // requested text; longest whole labels or aliases win, never invented tags.
+    for (const [key, config] of Object.entries(spec.tagFields || {})) {
+        const d = defs[key];
+        if (!d || !['choose', 'list'].includes(d.type)) fail(path, 'tagFields: ' + key + ' must be a list or choose generator');
+        const mode = config.mode || (d.type === 'choose' ? 'append' : 'replace');
+        if (!['append', 'replace'].includes(mode) || (mode === 'replace' && d.type !== 'list'))
+            fail(path, 'tagFields: invalid mode for ' + key);
+        const values = itemsOf(d.like && !d.items ? d.like : key);
+        const words = new Map(values.map(v => [v.toLowerCase(), v]));
+        for (const [alias, value] of Object.entries(config.aliases || {})) {
+            if (!values.includes(value)) fail(path, 'tagFields: alias for ' + key + ' names unknown item ' + value);
+            const lower = alias.toLowerCase();
+            if (words.has(lower) && words.get(lower) !== value) fail(path, 'tagFields: ambiguous alias ' + alias);
+            words.set(lower, value);
+        }
+        const terms = [...words.keys()].sort((a, b) => b.length - a.length);
+        const matchTag = new RegExp('(?<![\\w\\x27’-])(' + terms.map(escapeRe).join('|') + ')(?![\\w\\x27’-])', 'gi');
+        const patterns = config.patterns || ['\\b' + escapeRe(key) + '\\s*:\\s*([^.;!?\n]+)'];
+        for (const pattern of patterns) {
+            markers.push({
+                re: new RegExp(pattern, 'gi'),
+                make: m => {
+                    const fragment = m[1] || '';
+                    const hits = [];
+                    for (const hit of fragment.matchAll(matchTag)) {
+                        const before = fragment.slice(0, hit.index);
+                        if (/\b(?:not|never|no|without|isn't|doesn't like)\s+(?:a\s+|an\s+|very\s+)?$/i.test(before)) continue;
+                        hits.push(words.get(hit[1].toLowerCase()));
+                    }
+                    if (!hits.length) return {};
+                    return mode === 'append' ? { add: { [key]: hits } } : { fix: { [key]: hits[hits.length - 1] } };
+                },
+            });
+        }
+    }
     const loneWords = new RegExp(`(?<![\\w'’-])(${(spec.people || []).map(escapeRe).join('|') || '(?!)'})(?![\\w'’-])`, 'gi');
     const self = new RegExp(spec.self || "\\b(?:i'?m|i am)\\s+(?:a|an)\\s+(?:[\\w'’-]+\\s+){0,2}$", 'i');
     const count = /\b(two|three|four|five|six|a couple of|a pair of|[2-6])\s+(?:[\w'’-]+\s+){0,3}$/i;
@@ -315,6 +351,7 @@ function compileRequests(spec, defs, noteRefs) {
         if (got.form) (person.species.forms ??= new Set()).add(got.form);
         if (got.tier) person.tier ??= got.tier;
         if (got.fix) Object.assign(person.fix, got.fix);
+        if (got.add) for (const [k, vs] of Object.entries(got.add)) (person.add[k] ??= []).push(...vs);
         if (got.contains) for (const [k, v] of Object.entries(got.contains)) (person.contains[k] ??= []).push(v);
     };
 
@@ -364,7 +401,7 @@ function compileRequests(spec, defs, noteRefs) {
                 if (last && continues.test(sentence)) found.forEach(f => merge(last, f.got));
                 continue;
             }
-            const made = anchors.map(a => ({ species: { names: a.names, forms: null }, tier: null, fix: { ...a.fix }, contains: {}, count: a.count, at: a }));
+            const made = anchors.map(a => ({ species: { names: a.names, forms: null }, tier: null, fix: { ...a.fix }, contains: {}, add: {}, count: a.count, at: a }));
             for (const f of found) {
                 let best = null, gap = Infinity;
                 for (const p of made) {
@@ -379,7 +416,7 @@ function compileRequests(spec, defs, noteRefs) {
             }
             for (const p of made) {
                 delete p.at;
-                for (let k = 0; k < p.count && people.length < max; k++) people.push({ ...p, fix: { ...p.fix } });
+                for (let k = 0; k < p.count && people.length < max; k++) people.push({ ...p, species: { names: p.species.names && new Set(p.species.names), forms: p.species.forms && new Set(p.species.forms) }, fix: { ...p.fix }, contains: Object.fromEntries(Object.entries(p.contains).map(([k,v]) => [k,[...v]])), add: Object.fromEntries(Object.entries(p.add).map(([k,v]) => [k,[...v]])) });
                 last = people[people.length - 1] || last;
             }
         }
@@ -445,6 +482,13 @@ export function compileCast(cast) {
                 gens[key] = ctx => {
                     const want = ctx.person;
                     if (want?.fix && key in want.fix) return def.template ? ctx.fill(want.fix[key]) : want.fix[key];
+                    const extra = [...new Set(want?.add?.[key] || [])].filter(v => table.values.includes(v));
+                    if (extra.length) {
+                        const candidates = table.values.filter(v => !extra.includes(v));
+                        const rolled = table.pickWhere(ctx.rng, v => candidates.includes(v));
+                        const parts = [...(rolled === undefined ? [] : [rolled]), ...extra];
+                        return joinList(parts.map(v => def.template ? ctx.fill(v) : v), def.join || 'and');
+                    }
                     const has = want?.contains?.[key];
                     if (has) {
                         const v = table.pickWhere(ctx.rng, x => has.every(t => x.toLowerCase().includes(t)));
@@ -489,15 +533,51 @@ export function compileCast(cast) {
                     return w;
                 });
                 gens[key] = ctx => {
+                    // Reserve requested entries first. Later explicit requests win if two
+                    // requests themselves conflict; duplicates reserve only one slot.
+                    const requested = [];
+                    for (const value of ctx.person?.add?.[key] || []) {
+                        const i = index.get(value);
+                        if (i === undefined || requested.includes(i)) continue;
+                        for (let k = requested.length - 1; k >= 0; k--) {
+                            if (blocks[i].has(requested[k])) requested.splice(k, 1);
+                        }
+                        requested.push(i);
+                    }
                     const taken = [];
                     const blocked = new Set();
-                    for (let n = 0; n < count; n++) {
+                    for (const i of requested) {
+                        blocked.add(i);
+                        for (const b of blocks[i]) blocked.add(b);
+                    }
+                    // Do not accidentally strand a slot by drawing a mutually exclusive
+                    // option first. Only needed for requests, leaving legacy rolls unchanged.
+                    function canFill(available, need) {
+                        if (need <= 0) return true;
+                        if (available.length < need) return false;
+                        if (need === 1) return true;
+                        for (let p = 0; p <= available.length - need; p++) {
+                            const i = available[p];
+                            if (canFill(available.slice(p + 1).filter(j => !blocks[i].has(j)), need - 1)) return true;
+                        }
+                        return false;
+                    }
+                    let target = count;
+                    if (requested.length) {
+                        const available = entries.map((_, i) => i).filter(i => !blocked.has(i));
+                        while (target && !canFill(available, target)) target--;
+                    }
+                    for (let n = 0; n < target; n++) {
+                        const available = entries.map((_, i) => i).filter(i => !blocked.has(i));
+                        const eligible = new Set(requested.length ? available.filter(i =>
+                            canFill(available.filter(j => j !== i && !blocks[i].has(j)), target - n - 1)
+                        ) : available);
                         let total = 0;
-                        for (let i = 0; i < entries.length; i++) if (!blocked.has(i)) total += weights[i];
+                        for (let i = 0; i < entries.length; i++) if (eligible.has(i)) total += weights[i];
                         if (total <= 0) break;
                         let r = ctx.rng() * total, pick = -1;
                         for (let i = 0; i < entries.length; i++) {
-                            if (blocked.has(i)) continue;
+                            if (!eligible.has(i)) continue;
                             pick = i;
                             r -= weights[i];
                             if (r < 0) break;
@@ -506,7 +586,7 @@ export function compileCast(cast) {
                         blocked.add(pick);
                         for (const b of blocks[pick]) blocked.add(b);
                     }
-                    const parts = taken.map(i => {
+                    const parts = [...taken, ...requested].map(i => {
                         const v = entries[i][0];
                         return suffix[v] ? v + ctx.fill(suffix[v]) : v;
                     });
