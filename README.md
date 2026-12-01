@@ -83,6 +83,48 @@ than the line, it starts over.
 
 Weights are relative: an item at 10 comes up twice as often as one at 5.
 
+
+## Closed-vocabulary requests (1.6.0)
+
+Casts opt in through `requests.tagFields`. Each key names an existing list or choose
+generator. A pattern is a regular expression whose first capture contains the requested
+text. Exact whole table entries and configured aliases are matched case-insensitively.
+Aliases must point to actual entries in that generator. For example:
+
+```json
+{
+  "tagFields": {
+    "temperament": {
+      "mode": "append",
+      "patterns": ["\\btemperament:\\s*([^.!?;]+)", "\\bhe has\\s+([^.!?;]+)"],
+      "aliases": {"anger issues": "hot-tempered"}
+    },
+    "major": {
+      "mode": "replace",
+      "patterns": ["\\b(?:studies|major:)\\s+([^.!?;]+)"]
+    }
+  }
+}
+```
+
+Add this inside the cast's existing requests section. The values in the example must
+exist in the corresponding tables. Append mode retains the full normal draw count
+and then appends distinct requested values. Requested entries and their exclusive
+alternatives are removed from the random candidate pool. The engine checks whether
+each draw leaves enough compatible choices to fill the remaining slots. Repeating
+the same request does not create a duplicate. Conflicting explicit requests use the
+last distinct requested value. If the pool is too small, return the largest compatible
+set instead of looping; choose generators report the shortfall in the console.
+Replace mode substitutes a single list value. Existing species, form, age and fixed
+field handling stays in place. Old casts without tagFields retain their prior behavior.
+
+This is deterministic text matching, not an AI semantic classifier. Use explicit
+field labels or add aliases for wording that is not already represented. Unknown
+wording never creates a new tag. The request parser still cannot distinguish every
+reference to an existing person, negation, or conditional future arrival from a new
+character request. Narrators should use only rows that correspond to actual arrivals
+and copy the final returned tag lists without adding invented tags.
+
 ## Changing feral sizes in the Millennium cast
 
 Both student and faculty ferals use the rules in `feralShape`, at the top of
