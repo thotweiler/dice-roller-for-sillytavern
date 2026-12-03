@@ -556,3 +556,39 @@ test('scene planner control tags do not create or modify character requests',()=
     assert.equal(compiled.read(base+metadata).length,1);
     assert.deepEqual(compiled.read(metadata),[]);
 });
+
+test('request tiers can have any names, and the first one is the fallback',()=>{
+    const c=compileCast({format:'cast-generator/1',id:'crew',name:'Crew',
+        generators:{species:species({'red fox':{anthro:1},'gray wolf':{anthro:1,feral:1}}),name:list(['Example Person']),
+            role:list(['deckhand','officer'])},
+        requests:{species:'species',maxPeople:4,people:['someone','sailor'],tiers:{officer:['officer','captain']},
+            rows:{crew:'Requested {i} (crew): Name: {name} | Default: {species}',officer:'Requested {i} (officer): Name: {name} | Default: {species}'}},
+        layout:['Dice',{requests:true}]});
+    for(const seed of seeds){
+        const rows=requested(c.render(seededRandom(seed),{},{message:'A gray wolf comes aboard. A red fox captain follows him.'}));
+        assert.equal(rows.length,2);
+        assert.match(rows[0],/^Requested 1 \(crew\)/);
+        assert.match(rows[1],/^Requested 2 \(officer\)/);
+    }
+});
+
+test('a cast can word its own rank-up heading',()=>{
+    const c=compileCast({format:'cast-generator/1',id:'rank',name:'Rank',
+        generators:{superImpactMaximum:list(['2/6']),breedDisplaceMaximum:list(['heavy'])},
+        rowResolution:{version:1,rankUp:{trigger:'\\bascends\\b',tiers:['Maximum'],heading:'[ASCENSION ROLLS]'}},
+        layout:['Dice']});
+    const out=c.render(seededRandom('x'),{},{message:'He ascends.'});
+    assert.match(out,/^\[ASCENSION ROLLS\]$/m);
+    assert.doesNotMatch(out,/RANK-UP/);
+});
+
+test('supernatural field labels can be named by the cast',()=>{
+    const traits={'gray wolf':['steady','loyal','watchful','stubborn','warm']};
+    const c=compileCast({format:'cast-generator/1',id:'fae',name:'Fae',
+        generators:{species:species({'gray wolf':{anthro:1}}),nature:list(['4/6 — moderate'])},
+        rowResolution:{version:1,speciesTraits:traits,supernaturalFields:['Fae touch'],supernaturalTraits:{Seelie:['bright','proud','fickle','gracious','cruel']}},
+        layout:['Dice',{repeat:1,item:'Student {i}: Name: X | Default: {species} | Breed nature: {nature} | Fae touch: [Seelie; Fae nature: 3/6 — faint; Breed displacement: partial.]'}]});
+    const out=c.render(seededRandom('y'),{},{message:''});
+    assert.match(out,/Fae nature: 3\/6 — faint \([^)]+\); Breed displacement: partial/);
+    assert.match(out,/Breed nature: 4\/6 — moderate \(/);
+});

@@ -41,7 +41,9 @@ export function alignment(y, target) {
 }
 
 export function augmentStandingRow(line, config) {
-    if (![1,2].includes(config?.version) || !/^(?:Requested \d+ \(|Student \d+:|Faculty \d+:)/.test(line)) return line;
+    // Rows that carry a body. A cast can name its own row prefixes with geometry.rowPattern.
+    const rowRe = config?.rowPattern ? new RegExp(config.rowPattern) : /^(?:Requested \d+ \(|Student \d+:|Faculty \d+:)/;
+    if (![1,2].includes(config?.version) || !rowRe.test(line)) return line;
     const m = line.match(/(?:^|\s\|\s)(Anthro|Feral):\s*([^|]*)/i);
     if (!m) return line;
     const record = standingRecord(m[2],m[1].toLowerCase());

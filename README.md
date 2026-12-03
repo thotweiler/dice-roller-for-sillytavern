@@ -1,42 +1,52 @@
 # Cast Generator
 
-Rolls the new-character dice in JavaScript instead of with `{{random}}` macros in the preset.
-Each cast file becomes one macro, `{{castdice-<id>}}`, that writes a fresh dice block every
-time SillyTavern builds the prompt. The Millennium University cast writes the same
-`[DICE FOR THIS REPLY]` block the v15 preset's dice pool did, line for line.
+Rolls new-character dice for SillyTavern in JavaScript instead of with `{{random}}` macros in a
+preset. Each cast file becomes one macro, `{{castdice-<id>}}`, that writes a fresh dice block every
+time SillyTavern builds the prompt, and `{{castdice-active}}` rolls whichever cast is selected.
+A cast can be anything: a university, a city, a ship's crew, a fantasy kingdom. Keep one cast per
+setting and switch between them in the panel.
 
 ## Install
 
-1. Copy this `cast-generator` folder into `SillyTavern/data/default-user/extensions/`
-   (or into `SillyTavern/public/scripts/extensions/third-party/` to give it to every user).
+1. In SillyTavern, open Extensions → Install extension and paste this repository's URL
+   (or copy this folder into `SillyTavern/data/default-user/extensions/`).
 2. Reload SillyTavern. "Cast Generator" appears in the Extensions panel.
-3. Import `Narrator 31 - Millennium University - v16.json` as a chat-completion preset. It is v15
-   with the dice pool's content replaced by `{{castdice-millennium}}`; nothing else changed.
+3. **Import cast file** for each cast you use, pick one under **Active cast**, and put
+   `{{castdice-active}}` in your preset where the dice should go.
+
+The extension ships with no casts of its own. A cast you import is saved in SillyTavern's user
+files and stays until you delete it.
 
 ## Panel
 
 - **Roll dice**: off makes every cast macro come out blank.
-- The checkbox by each cast turns that one cast off.
+- **Active cast** selects a saved cast. The selection is remembered in SillyTavern settings.
+- `{{castdice-active}}` rolls the selected cast; a cast's own `{{castdice-<id>}}` macro rolls that cast whichever is selected.
+- The checkbox by the cast's name turns that one cast off.
+- **Import cast file** saves a cast and selects it. If the ID is already taken, a numbered ID is assigned instead of overwriting the saved cast.
+- **Save as** duplicates the selected cast under a new name and ID.
+- **Rename** changes its display name without changing the macro ID.
 - **Preview** rolls once and shows it. Nothing is sent.
 - **Last roll** shows the dice that went out with the last reply.
 - **Export** saves the cast file.
-- **Active cast** selects a saved cast. The selection is remembered in SillyTavern settings.
-- `{{castdice-active}}` rolls the selected cast; existing `{{castdice-<id>}}` macros still roll their named casts.
-- **Import cast file** saves a cast in SillyTavern's user files and selects it. If the ID already exists, a numbered ID is assigned instead of overwriting the saved cast.
-- **Save as** duplicates the selected cast under a new name and ID.
-- **Rename** changes its display name without changing the macro ID.
-- **Delete** removes an imported cast after confirmation. Built-in casts remain available.
+- **Delete** removes an imported cast after confirmation.
 - **Reload casts** rereads the files after you edit them.
 
-## Cast files
+### Built-in casts
 
-Built-in casts live in `casts/` and are listed in `casts/index.json`.
+A cast listed in `casts/index.json` loads for everyone who installs this copy of the extension.
+The list is empty here. A built-in cast can be taken off the list with **Remove**, and
+**Restore built-in casts** brings removed ones back. An imported cast with the same ID as a
+built-in one replaces it.
+
+## Cast files
 
 ```json
 {
   "format": "cast-generator/1",
-  "id": "millennium",
-  "name": "Millennium University",
+  "id": "my-setting",
+  "name": "My Setting",
+  "description": "What this cast rolls.",
   "layout": [ "...lines of the block..." ],
   "generators": { "...named rolls..." }
 }
@@ -83,6 +93,44 @@ than the line, it starts over.
 
 Weights are relative: an item at 10 comes up twice as often as one at 5.
 
+### Body shapes and "next to" lists
+
+A `body` generator works sizes out from a rolled weight. Its settings sit in the generator itself:
+
+- `density`: pounds per cubic foot of the height x width x length box. Lower it to make everyone
+  bigger for the same weight.
+- `width`: width divided by height, one number or `[[weight, value], ...]` points with a smooth
+  line between them. Higher means more of the weight goes into width instead of height.
+- `length`: length divided by height.
+- `vary`: how far one body can differ from those (0.08 = 8%).
+- `parts`: paw and head as fractions of height.
+- `fits`: the "next to" list, worked out against `player.height` (and `player.weight`, if set)
+  at the top of the cast: where the player comes up to on him, what of the player each part takes
+  in, and how big what comes out of him is against the player. Raise a part's number and it comes
+  out bigger against the player at the same body size.
+
+`ladders` at the top of a cast file replace the built-in comparison wording, one list of
+`[threshold, text]` rungs per comparison, so a cast can word its comparisons its own way and
+extend them past the built-in top rungs.
+
+## People your message asks for
+
+Every time a reply is generated, the extension reads your latest message first. A cast with a
+`requests` section turns the people the message asks for ("a feral bear", "four bears", "my
+roommate is a 25 year old samoyed") into Requested rows, rolled with what you said already in
+them. Everything else on the row is rolled as usual, so swiping rolls a different bear. What it
+doesn't recognize ("punk rocker") is left for the narrator to add from your message.
+
+It reads words, not meaning, so it can't tell a new bear from one already in the story; a row
+nobody uses just goes unused. Species names and category words come from the species table and
+category lists. `forms`, `tiers`, `people`, `fields` and `self` (patterns for mentions to skip)
+can be added to.
+
+`requests.rows` holds one row template per tier, named however the setting needs
+(`{"student": "...", "professor": "..."}`, `{"crew": "..."}`, `{"townsfolk": "...", "noble": "..."}`).
+Tier words in `requests.tiers` pick a tier; otherwise `tierRoll` rolls one, or the first tier in
+`rows` is used.
+
 
 ## Closed-vocabulary requests (1.6.0)
 
@@ -125,43 +173,25 @@ reference to an existing person, negation, or conditional future arrival from a 
 character request. Narrators should use only rows that correspond to actual arrivals
 and copy the final returned tag lists without adding invented tags.
 
-## Changing feral sizes in the Millennium cast
+## Optional cast features
 
-Both student and faculty ferals use the rules in `feralShape`, at the top of
-`casts/millennium.json`. Change a number there, then upload the file and update the extension
-(or use **Import cast file** and select the new copy with the active macro). The weights rolled are v15's; only the sizes are worked out.
+- `adaptiveDice` (`version: 1`): reads `Encounter pool: quiet` or `open` from the last `<state>`
+  block. A quiet scene with no request sends no dice; an open one sends `openLayout`, a smaller
+  pool. A message about an arrival, a scene change, an introduction or new people sends the full
+  pool anyway. `fullPattern` adds a setting's own words to that list as a regular expression,
+  matched case-insensitively (a place name, `waygate|portal`, `new roommate`). `requestedLayout`
+  sends only the Requested rows when the message asks for someone.
+- `rowResolution`: resolves rolled personality keywords into each row after it is drawn.
+  `speciesTraits` lists keywords per species; `supernaturalTraits` and `supernaturalFields`
+  (the labels of fields that carry a supernatural payload over a base species, `Hellhound` and
+  `Cosmic cat` unless the cast names its own) layer a second nature over the first; `rankUp`
+  adds a recalculation block when `trigger` matches the message, under `heading` if the cast
+  gives one; `academic` collapses standing, age and field alternatives for requested rows.
+- `geometry` (`version: 1` or `2`): adds standing landmark heights to rows that match
+  `rowPattern` (Requested, Student and Faculty rows unless the cast gives its own) and fills
+  `{{castgeometry}}` from the last state block. `version: 0` or no `geometry` turns both off.
 
-- `density`: pounds per cubic foot of the shoulder height x width x length box. 52 matches a
-  350,000 lb feral at 15 x 18 x 25 ft. Lower it to make everyone bigger for the same weight:
-  35 makes them about 14% bigger in every direction.
-- `width`: width divided by shoulder height, at 4,000, 350,000 and 600,000 lb, rising smoothly
-  in between. Higher means more of the weight goes into width instead of height.
-- `length`: length divided by shoulder height.
-- `vary`: how far one body can differ from those (0.08 = 8%).
-- `parts`: paw and head as fractions of shoulder height.
+## Tests
 
-## Next to you
-
-Every Student and Faculty body, anthro and feral, ends with a "next to" list worked out from its
-numbers against `player.height` (5 ft unless you change it): where you come up to on him, what
-of you his mouth, asshole, crack, armpits or leg pits, fupa, hands, footpaws and balls take in,
-how long and thick his cock is against you, and how big his ordinary burps, farts, piss, cum and
-shit are against you. The settings are under `fits` in `feralShape` and `anthroShape`: raise a
-part's number and it comes out bigger against you at the same body size. Add `"weight"` to
-`player` to measure what comes out against your actual body instead of an ordinary build.
-
-## People your message asks for
-
-Every time a reply is generated, the extension reads your latest message first. When it asks
-for someone ("my roommate is a 25 year old samoyed who doesn't wipe his ass", "a feral bear",
-"four bears", "a Doberman hellhound protogen professor"), the dice get a Requested row for each
-person, rolled with what you said already in it: form, species or kind ("bear" rolls among the
-bears), student or professor, roommate, age, name, standing, wiping, orientation and build.
-Everything else on the row is rolled as usual, so swiping rolls a different bear. What it
-doesn't recognize ("punk rocker") is left for the narrator to add from your message.
-
-It reads words, not meaning, so it can't tell a new bear from one already in the story; a row
-nobody uses just goes unused. The words it knows are in the `requests` section of the cast
-file: species names and category words come from the species table and category lists, and
-`forms`, `tiers`, `people` and `fields` (patterns for age, name, wiping and so on) can be
-added to.
+`node --test tests/request-regression.test.mjs` runs the regression tests.
+`CAST_FILE=/path/to/cast.json node --test tests/request-regression.test.mjs` also checks a cast file of your own.

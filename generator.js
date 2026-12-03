@@ -251,7 +251,8 @@ function compileRequests(spec, defs, noteRefs) {
     const speciesKey = spec.species || 'species';
     const speciesDef = defs[speciesKey];
     if (!speciesDef || speciesDef.type !== 'species') fail(path, `species must name a species generator`);
-    if (!spec.rows?.student && !spec.rows?.faculty) fail(path, 'rows needs a row template for each tier');
+    if (!spec.rows || typeof spec.rows !== 'object' || !Object.keys(spec.rows).length) fail(path, 'rows needs at least one row template, one per tier');
+    const firstTier = Object.keys(spec.rows)[0];
     for (const [tier, tpl] of Object.entries(spec.rows)) noteRefs(`${path}.rows.${tier}`, tpl);
     noteRefs(`${path}.heading`, spec.heading || '');
 
@@ -525,9 +526,10 @@ function compileRequests(spec, defs, noteRefs) {
         rows: spec.rows,
         read,
         tierFromRoll: ctx => {
-            if (!roll) return spec.rows.student ? 'student' : 'faculty';
+            if (!roll) return firstTier;
             const v = String(ctx.fill(`{${roll.generator}}`));
-            return Object.entries(roll.tiers).find(([, vals]) => [].concat(vals).includes(v))?.[0] || 'student';
+            const tier = Object.entries(roll.tiers).find(([, vals]) => [].concat(vals).includes(v))?.[0];
+            return tier && spec.rows[tier] ? tier : firstTier;
         },
     };
 }
@@ -548,12 +550,14 @@ function resolveCharacterFields(line, person, tier, config, rng) {
         return out;
     };
     const species = value('Default')?.replace(/^(?:anthro|feral)\s+/i, '').toLowerCase();
+    // Fields that carry a supernatural payload layered over a base species. A cast can name its own.
+    const superFields = Array.isArray(config.supernaturalFields) && config.supernaturalFields.length ? config.supernaturalFields : ['Hellhound', 'Cosmic cat'];
     const natureIndex = find('Breed nature');
     let baseLvl = null;
     let baseStrength = null;
     let baseKws = null;
     if (species && natureIndex >= 0 && config.speciesTraits) {
-        const base = Object.keys(config.speciesTraits).sort((a,b) => b.length-a.length).find(n => species === n.toLowerCase() || species.startsWith(n.toLowerCase() + ' hellhound') || species.startsWith(n.toLowerCase() + ' cosmic cat'));
+        const base = Object.keys(config.speciesTraits).sort((a,b) => b.length-a.length).find(n => species === n.toLowerCase() || superFields.some(f => species.startsWith(n.toLowerCase() + ' ' + f.toLowerCase())));
         const traits = base && config.speciesTraits[base];
         const strength = value('Breed nature');
         baseStrength = strength;
@@ -567,14 +571,14 @@ function resolveCharacterFields(line, person, tier, config, rng) {
             else if (['strong','moderate','faint'].includes(strength)) parts[natureIndex] += ' (' + traits.join(', ') + ')';
         }
     }
-    const superIndex = find('Hellhound') >= 0 ? find('Hellhound') : find('Cosmic cat');
+    const superIndex = superFields.map(find).find(i => i >= 0) ?? -1;
     let superApplied = false;
     if (superIndex >= 0 && config.supernaturalTraits) {
         const superPart = parts[superIndex];
         const payload = superPart.slice(superPart.indexOf(': ') + 2);
         const superKey = Object.keys(config.supernaturalTraits).sort((a,b) => b.length-a.length).find(k => payload.toLowerCase().includes(k.toLowerCase()));
         const superTraits = superKey && config.supernaturalTraits[superKey];
-        const markerRe = /(Hellhound|Cosmic) nature: ([1-6]\/6 — [^;.]+); Breed displacement: (unchanged|partial|heavy|total)\./;
+        const markerRe = new RegExp('(' + superFields.map(f => escapeRe(f.split(' ')[0])).join('|') + ') nature: ([1-6]\\/6 — [^;.]+); Breed displacement: (unchanged|partial|heavy|total)\\.');
         const sm = superTraits && superPart.match(markerRe);
         if (sm) {
             const [, kindLabel, superStrength, rawDisplace] = sm;
@@ -1156,8 +1160,8 @@ export function compileCast(cast) {
                 .map(([k, list]) => `${k}: ${shuffle(list).join(', ')}`)
                 .join(' | ');
             if (!out.length) out.push('[DICE FOR THIS REPLY]');
-            out.push(
-                '[RANK-UP / AWAKENING RECALCULATION ROLLS — use ONLY when an established cosmic cat or hellhound advances to a higher power tier in this reply; ignore for new characters whose row already resolved their tier. Strictly monotonic: keep max(old, rolled) for both impact (1/6–6/6) and displacement (unchanged < partial < heavy < total). Keep all existing alignment keywords and add only newly gained ones by taking the first unowned keyword(s) in order from the shuffled pool below.]',
+            out.push(rankUpCfg.heading ||
+                '[RANK-UP RECALCULATION ROLLS — use ONLY when an established character advances to a higher power tier in this reply; ignore for new characters whose row already resolved their tier. Strictly monotonic: keep max(old, rolled) for both impact (1/6–6/6) and displacement (unchanged < partial < heavy < total). Keep all existing alignment keywords and add only newly gained ones by taking the first unowned keyword(s) in order from the shuffled pool below.]',
             );
             out.push('New-tier rolls: ' + tierRolls.join(' | '));
             if (traitOrders) out.push('Shuffled alignment keyword draw order: ' + traitOrders);
