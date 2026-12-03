@@ -504,34 +504,103 @@ function resolveCharacterFields(line, person, tier, config, rng) {
     const parts = line.split(' | ');
     const find = label => parts.findIndex(p => p.startsWith(label + ': '));
     const value = label => { const i = find(label); return i < 0 ? undefined : parts[i].slice(label.length + 2); };
+    const pickFrom = (list, count) => {
+        const pool = [...list];
+        const out = [];
+        const n = Math.min(count, pool.length);
+        for (let i = 0; i < n; i++) {
+            const j = Math.floor(rng() * pool.length);
+            out.push(pool.splice(j, 1)[0]);
+        }
+        return out;
+    };
     const species = value('Default')?.replace(/^(?:anthro|feral)\s+/i, '').toLowerCase();
     const natureIndex = find('Breed nature');
+    let baseLvl = null;
+    let baseStrength = null;
+    let baseKws = null;
     if (species && natureIndex >= 0 && config.speciesTraits) {
         const base = Object.keys(config.speciesTraits).sort((a,b) => b.length-a.length).find(n => species === n.toLowerCase() || species.startsWith(n.toLowerCase() + ' hellhound') || species.startsWith(n.toLowerCase() + ' cosmic cat'));
         const traits = base && config.speciesTraits[base];
         const strength = value('Breed nature');
+        baseStrength = strength;
         if (Array.isArray(traits) && traits.length) {
-            const pickN = count => {
-                const pool = [...traits];
-                const out = [];
-                const n = Math.min(count, pool.length);
-                for (let i = 0; i < n; i++) {
-                    const j = Math.floor(rng() * pool.length);
-                    out.push(pool.splice(j, 1)[0]);
-                }
-                return out;
-            };
             const lvl = strength?.match(/^([1-6])\/6\b/)?.[1];
-            if (lvl === '1') parts[natureIndex] += ' (no breed tendencies)';
-            else if (lvl === '2') parts[natureIndex] += ' (' + pickN(1)[0] + ')';
-            else if (lvl === '3') parts[natureIndex] += ' (' + pickN(2).join(', ') + ')';
-            else if (lvl === '4') parts[natureIndex] += ' (' + pickN(3).join(', ') + ')';
-            else if (lvl === '5') parts[natureIndex] += ' (' + pickN(4).join(', ') + ')';
-            else if (lvl === '6') parts[natureIndex] += ' (' + traits.join(', ') + ')';
-            else if (strength === 'one strong trait') parts[natureIndex] += ' (' + traits[Math.floor(rng() * traits.length)] + ')';
+            if (lvl) {
+                baseLvl = Number(lvl);
+                baseKws = baseLvl === 1 ? [] : baseLvl === 6 ? [...traits] : pickFrom(traits, baseLvl - 1);
+            } else if (strength === 'one strong trait') parts[natureIndex] += ' (' + traits[Math.floor(rng() * traits.length)] + ')';
             else if (strength === 'against type') parts[natureIndex] += ' (typical tendencies are not characteristic of this individual: ' + traits.join(', ') + ')';
             else if (['strong','moderate','faint'].includes(strength)) parts[natureIndex] += ' (' + traits.join(', ') + ')';
         }
+    }
+    const superIndex = find('Hellhound') >= 0 ? find('Hellhound') : find('Cosmic cat');
+    let superApplied = false;
+    if (superIndex >= 0 && config.supernaturalTraits) {
+        const superPart = parts[superIndex];
+        const payload = superPart.slice(superPart.indexOf(': ') + 2);
+        const superKey = Object.keys(config.supernaturalTraits).sort((a,b) => b.length-a.length).find(k => payload.toLowerCase().includes(k.toLowerCase()));
+        const superTraits = superKey && config.supernaturalTraits[superKey];
+        const markerRe = /(Hellhound|Cosmic) nature: ([1-6]\/6 — [^;.]+); Breed displacement: (unchanged|partial|heavy|total)\./;
+        const sm = superTraits && superPart.match(markerRe);
+        if (sm) {
+            const [, kindLabel, superStrength, rawDisplace] = sm;
+            const superLvl = Number(superStrength[0]);
+            const superKws = superLvl === 1 ? [] : superLvl === 6 ? [...superTraits] : pickFrom(superTraits, superLvl - 1);
+            let survivingBase = baseKws ? [...baseKws] : null;
+            let displaceDesc = rawDisplace;
+            if (baseLvl === 1) {
+                displaceDesc = 'none (base breed already outlier)';
+            } else if (superLvl === 1) {
+                displaceDesc = 'none (alignment personality outlier)';
+            } else if (baseLvl && baseKws) {
+                const shuffledBase = baseLvl === 6 ? pickFrom(baseKws, baseKws.length) : [...baseKws];
+                if (rawDisplace === 'unchanged') {
+                    survivingBase = [...baseKws];
+                    displaceDesc = 'unchanged (base breed coexists in full)';
+                } else if (rawDisplace === 'partial') {
+                    const keep = Math.max(1, Math.ceil(shuffledBase.length / 2));
+                    survivingBase = shuffledBase.slice(0, keep);
+                    displaceDesc = survivingBase.length === baseKws.length
+                        ? 'partial (single base trait held on)'
+                        : 'partial (~half of base breed overwritten)';
+                } else if (rawDisplace === 'heavy') {
+                    survivingBase = shuffledBase.slice(0, 1);
+                    displaceDesc = survivingBase.length === baseKws.length
+                        ? 'heavy (single base trait held on)'
+                        : 'heavy (base breed reduced to 1 survivor)';
+                } else if (rawDisplace === 'total') {
+                    survivingBase = [];
+                    displaceDesc = 'total (base breed completely overwritten)';
+                }
+            }
+            const shared = new Set((survivingBase || []).filter(k => superKws.includes(k)));
+            const superKwText = superLvl === 1
+                ? 'no alignment tendencies'
+                : superKws.map(k => shared.has(k) ? k + ' (reinforced)' : k).join(', ');
+            parts[superIndex] = superPart.replace(
+                markerRe,
+                `${kindLabel} nature: ${superStrength} (${superKwText}); Breed displacement: ${displaceDesc}.`,
+            );
+            if (natureIndex >= 0 && baseLvl !== null && survivingBase !== null) {
+                if (baseLvl === 1) {
+                    parts[natureIndex] = `Breed nature: ${baseStrength} (no breed tendencies)`;
+                } else if (superLvl === 1 || rawDisplace === 'unchanged') {
+                    parts[natureIndex] = `Breed nature: ${baseStrength} (${survivingBase.join(', ')})`;
+                } else if (rawDisplace === 'total') {
+                    parts[natureIndex] = `Breed nature: overwritten by ${superKey} nature (originally ${baseLvl}/6 — zero breed tendencies remain)`;
+                } else if (survivingBase.length === baseKws.length) {
+                    parts[natureIndex] = `Breed nature: ${baseStrength} (${survivingBase[0]}; held onto his one base trait despite ${superKey} influence)`;
+                } else {
+                    const adv = rawDisplace === 'heavy' ? 'heavily' : 'partially';
+                    parts[natureIndex] = `Breed nature: ${baseStrength} (${survivingBase.join(', ')}; ${adv} displaced from ${baseKws.length} traits by ${superKey} nature)`;
+                }
+                superApplied = true;
+            }
+        }
+    }
+    if (!superApplied && natureIndex >= 0 && baseLvl !== null && baseKws !== null) {
+        parts[natureIndex] += baseLvl === 1 ? ' (no breed tendencies)' : ' (' + baseKws.join(', ') + ')';
     }
     if (!person || !config.academic) return parts.join(' | ');
     const standingMarkers = (person.contains?.standingAge || []).filter(v => !/^age \d+$/i.test(v));
@@ -947,12 +1016,20 @@ export function compileCast(cast) {
         if (requests && !adaptiveOpen.some(item => item?.requests === true)) fail('adaptiveDice.openLayout', 'must preserve requested rows');
     }
 
+    const rankUpCfg = cast.rowResolution?.rankUp;
+    const rankUpRe = rankUpCfg?.trigger ? new RegExp(rankUpCfg.trigger, 'i') : null;
+
     function render(rng = cryptoRandom, vars = {}, { message = '', encounterPool = 'full' } = {}) {
         const asked = requests && message ? requests.read(message) : [];
+        const wantRankUp = Boolean(rankUpRe && message && rankUpRe.test(message));
         // Explicit requests always use the full layout, including all requested candidates.
-        // Quiet scenes without requests need no dice. Open scenes retain a small incidental pool.
-        if (adaptiveOpen && encounterPool === 'quiet' && !asked.length) return '';
-        const layout = adaptiveOpen && encounterPool === 'open' && !asked.length ? adaptiveOpen : cast.layout;
+        // Quiet scenes without requests or rank-ups need no dice. Open scenes retain a small incidental pool.
+        if (adaptiveOpen && encounterPool === 'quiet' && !asked.length && !wantRankUp) return '';
+        const layout = adaptiveOpen && encounterPool === 'quiet' && !asked.length && wantRankUp
+            ? []
+            : adaptiveOpen && encounterPool === 'open' && !asked.length
+                ? adaptiveOpen
+                : cast.layout;
         const given = { player: 'the player', ...vars };
         const renderUsed = new Map();
         let lineUsed = new Map();
@@ -1010,6 +1087,29 @@ export function compileCast(cast) {
                 parts.push(resolveCharacterFields(line, null, null, cast.rowResolution, rng));
             }
             out.push(ctx.fill(item.prefix || '') + parts.join(item.join ?? '\n') + ctx.fill(item.suffix || ''));
+        }
+        if (wantRankUp) {
+            const tiers = rankUpCfg.tiers || ['Moderate', 'Strong', 'Extreme', 'Maximum'];
+            const tierRolls = tiers.map(t => {
+                const imp = gens['superImpact' + t] ? gens['superImpact' + t](ctx) : '';
+                const disp = gens['breedDisplace' + t] ? gens['breedDisplace' + t](ctx) : '';
+                return `${t}: impact ${imp}, displacement ${disp}`;
+            });
+            const shuffle = list => {
+                const pool = [...list];
+                const res = [];
+                while (pool.length) res.push(pool.splice(Math.floor(rng() * pool.length), 1)[0]);
+                return res;
+            };
+            const traitOrders = Object.entries(cast.rowResolution?.supernaturalTraits || {})
+                .map(([k, list]) => `${k}: ${shuffle(list).join(', ')}`)
+                .join(' | ');
+            if (!out.length) out.push('[DICE FOR THIS REPLY]');
+            out.push(
+                '[RANK-UP / AWAKENING RECALCULATION ROLLS — use ONLY when an established cosmic cat or hellhound advances to a higher power tier in this reply; ignore for new characters whose row already resolved their tier. Strictly monotonic: keep max(old, rolled) for both impact (1/6–6/6) and displacement (unchanged < partial < heavy < total). Keep all existing alignment keywords and add only newly gained ones by taking the first unowned keyword(s) in order from the shuffled pool below.]',
+            );
+            out.push('New-tier rolls: ' + tierRolls.join(' | '));
+            if (traitOrders) out.push('Shuffled alignment keyword draw order: ' + traitOrders);
         }
         return out.join('\n');
     }
