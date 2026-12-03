@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { compileCast, seededRandom } from '../generator.js';
-import { standingRecord, alignment, augmentStandingRow, liveRecord, geometryContext } from '../geometry.js';
+import { standingRecord, alignment, augmentStandingRow, liveRecord, geometryContext, generationHistory } from '../geometry.js';
 
 const list = items => ({type:'list',items});
 const range = (from,to) => ({type:'range',from,to});
@@ -426,4 +426,53 @@ test('v2 geometry macro uses named surface elevations and compares all same-room
     const row=augmentStandingRow('Requested 1 (student): Name: Example | Anthro: 6 ft 2 in tall, 3 ft 9 in wide; standing heights from floor: eyes 5 ft 9 in)',cfg);
     assert.match(row,/width=45/);
     assert.match(row,/Posture estimates/);
+});
+
+
+test('singular roommate and successive bare species/academic descriptors form one request',()=>{
+    const prompts=[
+        'One of my roommates is already here. An anthro canine; a freshman between ages 21 and 24.',
+        'Inside is one of my roommates. (Anthro canines; a freshman between ages 21 and 24.)',
+        'Anthro canines; a freshman between ages 21 and 24.',
+        'An anthro canine freshman, 21–24.',
+        'One of my roommates is already here. An anthro canine. A freshman aged 21 to 24.',
+    ];
+    for(const prompt of prompts){
+        const parsed=compiled.read(prompt);
+        assert.equal(parsed.length,1,prompt);
+        assert.equal(parsed[0].tier,'student',prompt);
+        assert.deepEqual([...parsed[0].species.forms],['anthro'],prompt);
+        assert.deepEqual(parsed[0].ageRange,[21,24],prompt);
+        for(const seed of seeds){
+            const rows=requested(roll(compiled,prompt,seed));
+            assert.equal(rows.length,1,prompt);
+            checkRow(rows[0],groups.canine,'anthro');
+            assert.equal(field(rows[0],'Standing'),'freshman');
+            assert.ok(Number(field(rows[0],'Age'))>=21&&Number(field(rows[0],'Age'))<=24);
+        }
+    }
+    const distinct=compiled.read('An anthro canine student and a feral magical beast student.');
+    assert.equal(distinct.length,2);
+});
+
+test('replacement generation excludes discarded reply, but continuation preserves selected state',()=>{
+    const config={version:2,playerStanding:{form:'anthro',crown:60,eyes:56,width:15,depth:9}};
+    const card=name=>'<npc>\nName: '+name+'\nBody: anthro wolf; 6 ft 2 in tall, 3 ft 9 in wide; standing heights from floor: eyes 5 ft 9 in, shoulders 5 ft 1 in, chest 4 ft 5 in)\n</npc>';
+    const state=name=>'<state>\nPresent: Player; '+name+'\nGeometry: Player; posture=standing; room=living; support=0\nGeometry: '+name+'; posture=standing; room=living; support=0\n</state>';
+    const accepted={mes:card('Accepted')+'\n'+state('Accepted')};
+    const prompt={is_user:true,mes:'I greet another roommate.'};
+    const discarded={mes:card('Discarded')+'\n'+state('Discarded')};
+    const chat=[{is_user:true,mes:'I enter.'},accepted,prompt,discarded];
+    for(const type of ['regenerate','swipe']){
+        assert.deepEqual(generationHistory(chat,type),chat.slice(0,3));
+        const out=geometryContext(chat,'Player',config,{type});
+        assert.match(out,/Accepted:/);
+        assert.doesNotMatch(out,/Discarded/);
+        assert.equal(geometryContext([prompt,discarded],'Player',config,{type}),'');
+        assert.equal(geometryContext([discarded],'Player',config,{type}),'');
+        assert.deepEqual(generationHistory(chat.slice(0,3),type),chat.slice(0,3));
+    }
+    assert.match(geometryContext(chat,'Player',config,{type:'continue'}),/Discarded:/);
+    assert.match(geometryContext([...chat,{is_user:true,mes:'I say hello.'}],'Player',config,{type:'normal'}),/Discarded:/);
+    assert.equal(chat.length,4);
 });
