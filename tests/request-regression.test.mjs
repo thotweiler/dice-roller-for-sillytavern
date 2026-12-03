@@ -547,3 +547,12 @@ test('live geometry resolves a unique short state name and separates center dist
     assert.match(out,/eye difference Player minus Example=-30 in/);
     assert.doesNotMatch(out,/geometry unknown/);
 });
+
+
+test('scene planner control tags do not create or modify character requests',()=>{
+    const base='One anthro canine freshman aged 21–24.';
+    const metadata='\n<scene-task>\nIntroduce the requested roommate. Mention a professor only as an example.\n</scene-task>\n<player-pose>standing; living-room; floor; 0; ?; ?</player-pose>';
+    assert.deepEqual(compiled.read(base+metadata),compiled.read(base));
+    assert.equal(compiled.read(base+metadata).length,1);
+    assert.deepEqual(compiled.read(metadata),[]);
+});
