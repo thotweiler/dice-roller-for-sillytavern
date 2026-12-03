@@ -351,8 +351,17 @@ function compileRequests(spec, defs, noteRefs) {
     const count = /\b(two|three|four|five|six|a couple of|a pair of|[2-6])\s+(?:[\w'’-]+\s+){0,3}$/i;
     const continues = /^\s*(?:he|he's|he is|his|him)\b/i;
     const max = spec.maxPeople || 6;
+    // Opt-in: age intervals are constraints, not extra people or exact ages.
+    const agePattern = /\b(?:between\s+(?:the\s+)?ages?\s+(\d{2})\s+and\s+(\d{2})|(?:ages?|aged)\s+(\d{2})\s*(?:[-–—]|to)\s*(\d{2})|between\s+(\d{2})\s+and\s+(\d{2})\s+years?\s+old)\b/gi;
+    if (spec.ageBounds) {
+        for (const [group,type] of [['listGenerators','list'],['rangeGenerators','range']]) {
+            if (!Array.isArray(spec.ageBounds[group]) || spec.ageBounds[group].some(k => defs[k]?.type !== type))
+                fail(path, 'ageBounds.' + group + ' must name ' + type + ' generators');
+        }
+    }
 
     const merge = (person, got) => {
+        if (got.ageRange) person.ageRange = [...got.ageRange];
         if (got.form) (person.species.forms ??= new Set()).add(got.form);
         if (got.tier) person.tier ??= got.tier;
         if (got.fix) Object.assign(person.fix, got.fix);
@@ -363,6 +372,7 @@ function compileRequests(spec, defs, noteRefs) {
     function read(message) {
         const people = [];
         let last = null;
+        let lastGroup = [];
         for (const sentence of String(message).split(/(?<=[.!?;])\s+|\n+/)) {
             if (!sentence.trim()) continue;
             // who this sentence brings up
@@ -393,7 +403,26 @@ function compileRequests(spec, defs, noteRefs) {
                 if (scan) found.push(...scan(m));
                 else found.push({ start: m.index, end: m.index + m[0].length, got: make(m) });
             }
+            if (spec.ageBounds) {
+                for (const m of sentence.matchAll(agePattern)) {
+                    const lo = Number(m[1] ?? m[3] ?? m[5]);
+                    const hi = Number(m[2] ?? m[4] ?? m[6]);
+                    if (lo > hi) continue;
+                    const end = m.index + m[0].length;
+                    // A range beginning with "aged 21" is not a request for exact age 21.
+                    for (let j = found.length - 1; j >= 0; j--) {
+                        const f = found[j];
+                        if (f.start < end && f.end > m.index && Object.keys(f.got.fix || {}).some(k => spec.ageBounds.rangeGenerators.includes(k))) found.splice(j, 1);
+                    }
+                    found.push({start: m.index, end, got: {ageRange: [lo, hi]}});
+                }
+            }
             if (spec.tagFields) found.sort((a, b) => a.start - b.start || a.end - b.end);
+            // "Two anthro canines; both freshmen aged 21–24" is one group, not three people.
+            if (spec.groupClauses && !anchors.length && lastGroup.length > 1 && /^\s*[*_(]*\s*(?:both|all(?:\s+of\s+them)?)\b/i.test(sentence) && found.length) {
+                for (const p of lastGroup) for (const f of found) merge(p, f.got);
+                continue;
+            }
             if (!anchors.length) {
                 // nobody named by species: a role, a form or a word like "someone" still brings someone in
                 const lone = [...sentence.matchAll(loneWords)].map(m => ({ start: m.index, end: m.index + m[0].length }))
@@ -423,11 +452,33 @@ function compileRequests(spec, defs, noteRefs) {
                 }
                 merge(best, f.got);
             }
+            // A bare counted species fragment may refine the immediately preceding
+            // role-only group ("two roommates are inside. Two anthro canines.").
+            if (spec.groupClauses && made.length === 1 && lastGroup.length > 1 &&
+                made[0].count === lastGroup.length && made[0].species.names?.size &&
+                lastGroup.every(p => p.species.names === null) &&
+                /^\s*[*_(]*\s*(?:two|three|four|five|six|a couple of|a pair of|[2-6])\s+(?:[\w'’-]+\s+){0,3}$/i.test(sentence.slice(0, made[0].at.start)) &&
+                /^[\s*_.!?,;:)]*$/.test(sentence.slice(made[0].at.end))) {
+                const p = made[0];
+                for (const previous of lastGroup) {
+                    previous.species.names = new Set(p.species.names);
+                    if (p.species.forms) previous.species.forms = new Set(p.species.forms);
+                    if (p.tier) previous.tier = p.tier;
+                    Object.assign(previous.fix,p.fix);
+                    for (const [k,v] of Object.entries(p.contains)) (previous.contains[k] ??= []).push(...v);
+                    for (const [k,v] of Object.entries(p.add)) (previous.add[k] ??= []).push(...v);
+                    if (p.ageRange) previous.ageRange = [...p.ageRange];
+                }
+                last = lastGroup[lastGroup.length - 1];
+                continue;
+            }
+            const firstNew = people.length;
             for (const p of made) {
                 delete p.at;
                 for (let k = 0; k < p.count && people.length < max; k++) people.push({ ...p, species: { names: p.species.names && new Set(p.species.names), forms: p.species.forms && new Set(p.species.forms) }, fix: { ...p.fix }, contains: Object.fromEntries(Object.entries(p.contains).map(([k,v]) => [k,[...v]])), add: Object.fromEntries(Object.entries(p.add).map(([k,v]) => [k,[...v]])) });
                 last = people[people.length - 1] || last;
             }
+            lastGroup = people.slice(firstNew);
         }
         return people;
     }
@@ -499,6 +550,16 @@ export function compileCast(cast) {
                         return joinList(parts.map(v => def.template ? ctx.fill(v) : v), def.join || 'and');
                     }
                     const has = want?.contains?.[key];
+                    const ageRange = want?.ageRange;
+                    if (ageRange && cast.requests?.ageBounds?.listGenerators.includes(key)) {
+                        const v = table.pickWhere(ctx.rng, x => {
+                            const age = Number(/\bage\s+(\d+)\b/i.exec(x)?.[1]);
+                            return age >= ageRange[0] && age <= ageRange[1] && (!has || has.every(t => x.toLowerCase().includes(t)));
+                        });
+                        if (v !== undefined) return def.template ? ctx.fill(v) : v;
+                        // Unused standing alternatives can have disjoint age domains.
+                        // Leave those alternatives on their normal generator path.
+                    }
                     if (has) {
                         const v = table.pickWhere(ctx.rng, x => has.every(t => x.toLowerCase().includes(t)));
                         if (v !== undefined) return def.template ? ctx.fill(v) : v;
@@ -520,6 +581,11 @@ export function compileCast(cast) {
                 const table = new Table(values, path);
                 gens[key] = ctx => {
                     if (ctx.person?.fix && key in ctx.person.fix) return String(ctx.person.fix[key]);
+                    const ageRange = ctx.person?.ageRange;
+                    if (ageRange && cast.requests?.ageBounds?.rangeGenerators.includes(key)) {
+                        const v = table.pickWhere(ctx.rng, x => Number(x) >= ageRange[0] && Number(x) <= ageRange[1]);
+                        if (v !== undefined) return v;
+                    }
                     return def.unique ? table.pickUnused(ctx.rng, ctx.used(def.unique, key)) : table.values[table.index(ctx.rng)];
                 };
                 break;
