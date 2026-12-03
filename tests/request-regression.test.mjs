@@ -1,0 +1,141 @@
+// Neutral regression checks for the request parser and character resolver.
+// Run: node --test tests/request-regression.test.mjs
+// Optional: CAST_FILE=/path/to/export.json node --test tests/request-regression.test.mjs
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { compileCast, seededRandom } from '../generator.js';
+
+const list = items => ({type:'list',items});
+const range = (from,to) => ({type:'range',from,to});
+const species = items => ({type:'species',items});
+const keys = def => Array.isArray(def.items) ? def.items : Object.keys(def.items);
+const forms = {anthro:1,feral:1};
+const standingRows = [
+    ['freshman',21,32], ['sophomore',22,33], ['junior',23,34], ['senior',24,35],
+    ["1st-year master's student",25,36], ["1st-year doctoral student",26,37],
+];
+const ages = rows => rows.flatMap(([name,lo,hi]) => Array.from({length:hi-lo+1},(_,i)=>name+', age '+(lo+i)));
+const row = (tier, branch) => 'Requested {i} ('+tier+'): Name: {name} | Default: {'+branch+'} | '+(tier==='student' ?
+    "Standing & Age: {standingAge} | Roommate Standing & Age: {roommateStandingAge} | Freshman Age: {freshmanAge} | Undergrad Field: {undergradField} | Master's Field: {mastersField} | Doctoral Field: {doctoralField}" :
+    'Rank & Age: {facultyStandingAge} | Faculty Age: {facultyAge} | Field: {facultyField}')+
+    ' | Breed nature: {breedNature} | Voice: {voice} | Confidence: {confidence}';
+const allSpecies = {'rottweiler':forms,'Leonberger':forms,'red wolf':forms,'arctic wolf':forms,'red fox':forms,'fennec fox':forms,'Siberian tiger':forms,'spotted hyena':forms,'Lucario':{anthro:1},'Renamon':{anthro:1},'Arcanine':{feral:1},'Kyubimon':{feral:1},'wingless felkin':{feral:1},'fluffy Western dragon':forms,'sergal':forms};
+const groups = {
+    canine:['rottweiler','Leonberger','red wolf','arctic wolf'], dog:['rottweiler','Leonberger'], wolf:['red wolf','arctic wolf'],
+    fox:['red fox','fennec fox'], feline:['Siberian tiger'], hyena:['spotted hyena'],
+    pokemon:['Lucario','Arcanine'], digimon:['Renamon','Kyubimon'], felkin:['wingless felkin'], dragon:['fluffy Western dragon'],
+    'magical beast':['Lucario','Arcanine','Renamon','Kyubimon','wingless felkin','fluffy Western dragon','sergal'],
+};
+function fixture() {
+    const generators = {species:species(allSpecies),
+        name:list(['Example Person']), standingAge:list(ages(standingRows)), roommateStandingAge:list(ages(standingRows.slice(0,2))),
+        facultyStandingAge:list(ages([['lecturer',35,55],['full professor (tenured)',43,55]])),
+        freshmanAge:range(21,32), facultyAge:range(35,55),
+        undergradField:list(['Political Science','Economics']), mastersField:list(['History']), doctoralField:list(['Physics']), facultyField:list(['Biology']),
+        breedNature:list(['strong','moderate','faint','one strong trait','against type']),
+        voicePitch:list({'deep-voiced':30,'low-pitched':25,'baritone':25,'mid-pitched':20}),
+        voiceTexture:list({'clear-voiced':20,'smooth-voiced':20,resonant:15,rich:10,velvety:10,gravelly:10,warm:10,bright:5}),
+        voice:{...list(['{voicePitch}, {voiceTexture}']),template:true},
+        confidence:list(['moderate','solid','high'])};
+    for (const form of ['anthro','feral']) {
+        generators['species'+form] = species(Object.fromEntries(Object.entries(allSpecies).filter(([,f])=>f[form]).map(([sp,f])=>[sp,{[form]:f[form]}])));
+    }
+    for(const tier of ['Student','Faculty']) generators['rowForm'+tier] = {...list(['{speciesanthro}','{speciesferal}']),template:true};
+    const categories = {};
+    Object.entries(groups).forEach(([word,names],i)=>{const k='group'+i;generators[k]=list(names);categories[word]=[k]});
+    categories['magical creature']=categories['magical beast'];
+    const requests = {species:'species', maxPeople:6, categories, groupClauses:true, strictRowForms:['rowFormStudent','rowFormFaculty'],
+        forms:{anthro:['anthro','anthros','anthropomorphic'],feral:['feral','ferals']},
+        tiers:{student:['student','students','roommate','roommates'],faculty:['professor','professors','lecturer','lecturers']},
+        people:['character','characters','someone','stranger','strangers'],
+        ageBounds:{listGenerators:['standingAge','roommateStandingAge','facultyStandingAge'],rangeGenerators:['freshmanAge','facultyAge']},
+        fields:[{match:'\\bfreshm[ae]n\\b',tier:'student',contains:{standingAge:'freshman',roommateStandingAge:'freshman'}},{match:'\\blecturer\\b',tier:'faculty',contains:{facultyStandingAge:'lecturer'}},{match:'\\baged? (\\d{2})\\b',fix:{freshmanAge:'$1',facultyAge:'$1'},contains:{standingAge:'age $1',roommateStandingAge:'age $1',facultyStandingAge:'age $1'}}],
+        rows:{student:row('student','rowFormStudent'),faculty:row('faculty','rowFormFaculty')},heading:'Requested candidates'};
+    return {format:'cast-generator/1',id:'regression',name:'Neutral regression fixture',generators,requests,
+        rowResolution:{version:1,academic:true,speciesTraits:Object.fromEntries(Object.keys(allSpecies).map(s=>[s,['observant','independent','sociable']]))},
+        layout:['Dice',{requests:true},{repeat:4,item:'Student {i}: {rowFormStudent} | Voice: {voice}'},{repeat:3,item:'Faculty {i}: {rowFormFaculty} | Voice: {voice}'}],
+        adaptiveDice:{version:1,openLayout:[0,1,2,3],openRepeats:{2:2,3:1}}};
+}
+const cast=fixture();
+const compiled=compileCast(cast);
+const seeds=Array.from({length:32},(_,i)=>'regression-'+i);
+const requested = text => text.split('\n').filter(s=>/^Requested \d+ \(/.test(s));
+const field=(line,key)=>line.split(' | ').find(s=>s.startsWith(key+': '))?.slice(key.length+2);
+const roll=(c,message,seed='test',encounterPool='full')=>c.render(seededRandom(seed),{player:'Player'},{message,encounterPool});
+function checkRow(line, allowed, form) {
+    const got=field(line,'Default');
+    assert.ok(got,'Missing Default field');
+    const match=/^(anthro|feral) (.+)$/.exec(got);
+    assert.ok(match,'Invalid species/form field');
+    if(form) assert.equal(match[1],form);
+    assert.ok(allowed.includes(match[2]),'Species outside the requested pool');
+}
+test('same seed produces identical output',()=>assert.equal(roll(compiled,'Two anthro wolves.'),roll(compiled,'Two anthro wolves.')));
+test('group continuation applies count, standing, form and age to both people',()=>{
+    const message='Inside, two of my roommates are already there; they got here before me. Two anthro canines; both freshman between ages 21 and 24. They do not know each other.';
+    const p=compiled.read(message);
+    assert.equal(p.length,2);
+    for(const person of p){assert.deepEqual([...person.species.forms],['anthro']);assert.deepEqual(person.ageRange,[21,24]);assert.equal(person.tier,'student');assert.ok(person.contains.standingAge.includes('freshman'))}
+    for(const seed of seeds){const rows=requested(roll(compiled,message,seed));assert.equal(rows.length,2);for(const r of rows){checkRow(r,groups.canine,'anthro');assert.equal(field(r,'Standing'),'freshman');assert.ok(Number(field(r,'Age'))>=21&&Number(field(r,'Age'))<=24);assert.ok(['Political Science','Economics'].includes(field(r,'Field')));assert.equal(field(r,'Freshman Age'),undefined);assert.equal(field(r,'Roommate Standing & Age'),undefined)}}
+});
+test('multiple distinct requests bind separately',()=>{
+    for(const seed of seeds){const rows=requested(roll(compiled,'An anthro canine student and a feral magical beast student.',seed));assert.equal(rows.length,2);checkRow(rows[0],groups.canine,'anthro');checkRow(rows[1],groups['magical beast'],'feral')}
+});
+test('literal species and category × compatible form matrix',()=>{
+    for(const [word,names] of [...Object.entries(groups),...Object.keys(allSpecies).map(n=>[n,[n]])]){
+        for(const form of ['anthro','feral']){
+            const eligible=names.filter(s=>allSpecies[s][form]);
+            if(!eligible.length)continue;
+            for(const seed of seeds){const rows=requested(roll(compiled,'One '+form+' '+word+' student.',seed));assert.equal(rows.length,1);checkRow(rows[0],eligible,form)}
+        }
+    }
+});
+test('impossible form is rejected, not silently replaced',()=>assert.throws(()=>roll(compiled,'An anthro Arcanine student.'),/compatible/));
+test('same species may appear in two requested records',()=>{const rows=requested(roll(compiled,'Two anthro red wolves.'));assert.equal(rows.length,2);rows.forEach(r=>checkRow(r,['red wolf'],'anthro'))});
+test('faculty standing, age and discipline resolve together',()=>{
+    for(const seed of seeds){const rows=requested(roll(compiled,'An anthro wolf lecturer aged 40.',seed));assert.equal(rows.length,1);assert.equal(field(rows[0],'Standing'),'lecturer');assert.equal(field(rows[0],'Age'),'40');assert.equal(field(rows[0],'Field'),'Biology');assert.equal(field(rows[0],'Faculty Age'),undefined)}
+});
+test('unspecified standing retains alternatives',()=>{const r=requested(roll(compiled,'An anthro wolf student.'))[0];assert.ok(field(r,'Standing & Age'));assert.ok(field(r,'Roommate Standing & Age'));assert.equal(field(r,'Standing'),undefined)});
+test('nature comes from chosen species and voice has exactly two components',()=>{
+    const seen=new Set();
+    for(let i=0;i<128;i++){const r=requested(roll(compiled,'An anthro red wolf student.','nature-'+i))[0];const nature=field(r,'Breed nature');assert.ok(nature.includes('('));const strength=nature.split(' (')[0];seen.add(strength);if(strength==='one strong trait')assert.ok(['observant','independent','sociable'].includes(nature.match(/\((.*)\)/)[1]));const voice=field(r,'Voice').split(', ');assert.equal(voice.length,2);assert.ok(keys(cast.generators.voicePitch).includes(voice[0]));assert.ok(keys(cast.generators.voiceTexture).includes(voice[1]))}
+    assert.equal(seen.size,5);
+});
+test('quiet, open and explicit request layouts',()=>{assert.equal(roll(compiled,'The door is closed.','q','quiet'),'');const open=roll(compiled,'The door is closed.','q','open');assert.equal(open.split('\n').filter(s=>/^Student \d+:/.test(s)).length,2);assert.equal(requested(roll(compiled,'An anthro wolf student.','q','quiet')).length,1)});
+test('invalid template fails compilation',()=>{const bad=fixture();bad.layout.push('{missing}');assert.throws(()=>compileCast(bad),/missing/)});
+
+// Optional real-cast audit: compile its actual configuration without rendering its
+// private narrative fields. Compare real category/form data and parser constraints.
+if(process.env.CAST_FILE){
+    const actual=JSON.parse(readFileSync(process.env.CAST_FILE,'utf8'));
+    const g=actual.generators,r=actual.requests;
+    const rawSpecies=g[r.species||'species'].items;
+    const namesFor=word=>[...new Set((r.categories[word]||[]).flatMap(k=>keys(g[k])).filter(s=>s in rawSpecies))];
+    const base=compileCast(actual);
+    test('exported cast: voice options and removed species',()=>{
+        assert.deepEqual(keys(g.voicePitch).sort(),keys(cast.generators.voicePitch).sort());
+        assert.deepEqual(keys(g.voiceTexture).sort(),keys(cast.generators.voiceTexture).sort());
+        assert.equal(g.voiceVolume,undefined);
+        for(const name of ['kitsune','nine-tailed fox','dire wolf','Garurumon'])assert.ok(!Object.keys(rawSpecies).some(s=>s.toLowerCase()===name.toLowerCase()));
+        const canines=namesFor('canine');assert.ok(canines.includes('red wolf'));assert.ok(!canines.includes('red fox'));
+        for(const name of ['Lucario','Arcanine','Renamon','Kyubimon','sergal'])assert.ok(namesFor('magical beast').includes(name),'Missing magical species '+name);
+    });
+    test('exported cast: every literal category and form parses correctly',()=>{
+        for(const word of Object.keys(groups)){
+            const names=namesFor(word);
+            if(!names.length)continue;
+            for(const form of ['anthro','feral']){
+                if(!names.some(s=>rawSpecies[s][form]))continue;
+                const p=base.read('Two '+form+' '+word+' students.');
+                assert.equal(p.length,2,word+' '+form);
+                for(const person of p){assert.deepEqual([...person.species.names].sort(),names.sort());assert.deepEqual([...person.species.forms],[form]);assert.equal(person.tier,'student')}
+            }
+        }
+    });
+    test('exported cast: exact opening request',()=>{
+        const p=base.read('Inside, two of my roommates are already there; they must have gotten here a minute or two before me. Two anthro canines; both freshman between ages 21 and 24. They do not know each other any better than I know either of them.');
+        assert.equal(p.length,2);
+        for(const person of p){assert.deepEqual([...person.species.forms],['anthro']);assert.deepEqual([...person.species.names].sort(),namesFor('canine').sort());assert.deepEqual(person.ageRange,[21,24]);assert.ok(person.contains.standingAge.includes('freshman'))}
+    });
+}
