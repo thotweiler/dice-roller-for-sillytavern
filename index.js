@@ -6,12 +6,14 @@ import { compileCast, cryptoRandom } from './generator.js';
 
 const MODULE = 'castGenerator';
 const BASE = new URL('.', import.meta.url);
-const DEFAULTS = { enabled: true, disabled: [], imported: [], activeId: '', labels: [] };
+const DEFAULTS = { enabled: true, disabled: [], imported: [], activeId: '', labels: [], hidden: [] };
 let busy = true;
 
 /** id -> { compiled, json, source: 'built-in' | 'imported', file?, path?, error? } */
 const casts = new Map();
 const builtins = new Map();
+/** built-in casts the user removed from the list: id -> file */
+const hiddenBuiltins = new Map();
 const errors = [];
 // SillyTavern fills in a prompt more than once per reply (token counts, dry runs), so every fill rolls.
 // Keep the recent rolls and record whichever one actually went out with the request.
@@ -49,10 +51,15 @@ function lastPlayerMessage() {
     return '';
 }
 
-// Only the opt-in cast uses this hint; the generator keeps full previews and
+// Messages that call for the full pool even after a quiet state: arrivals, scene changes,
+// introductions and explicit requests for new people or dice. A cast adds its own setting's
+// words with adaptiveDice.fullPattern (a regular expression, matched case-insensitively).
+const FULL_POOL = /\b(?:arriv(?:e|es|ed|ing|al)|enter(?:s|ed|ing)?|walk(?:s|ed|ing)?\s+in|comes?\s+in|knock(?:s|ed|ing)?|new\s+(?:person|people|character|characters|face|faces)|strangers?|introduc(?:e|es|ed|ing|tion)|generat(?:e|es|ed|ing)|roll\s+(?:the\s+)?dice|full\s+(?:dice|pool)|(?:head|go|walk|travel|move)(?:s|ed|ing)?\s+(?:to|towards?|into|out|away|outside|downstairs|upstairs))\b/i;
+
+// Only casts that opt in (adaptiveDice) use this hint; the generator keeps full previews and
 // full layouts for explicit requests. Read the latest completed assistant state,
 // not an older state hidden inside chat history.
-function encounterPool(message) {
+function encounterPool(message, cfg) {
     const chat = generationHistory(ctx().chat, generationType);
     for (let i = chat.length - 1; i >= 0; i--) {
         const m = chat[i];
@@ -61,9 +68,14 @@ function encounterPool(message) {
         const state = raw.match(/<state>\s*([\s\S]*?)<\/state>\s*$/i);
         const mode = state?.[1].match(/^Encounter pool:[ \t]*(quiet|open)(?:[ \t]+\([^()\r\n]*\))?[ \t]*\r?$/im)?.[1]?.toLowerCase();
         if (!mode) return 'full';
-        // Scene transitions, explicit requests for a new person or dice, and arrivals
-        // are reasons to keep the full pool even if the preceding state was quiet.
-        if (/\b(?:arriv(?:e|es|ed|ing|al)|enter(?:s|ed|ing)?|walk(?:s|ed|ing)?\s+in|comes?\s+in|knock(?:s|ed|ing)?|new\s+(?:person|people|character|roommate|student|faculty)|strangers?|introduc(?:e|es|ed|ing|tion)|generat(?:e|es|ed|ing)|roll\s+(?:the\s+)?dice|full\s+(?:dice|pool)|(?:head|go|walk|travel|move)(?:s|ed|ing)?\s+(?:to|towards?|into|out|away|outside|downstairs|upstairs)|waygate|portal)\b/i.test(message)) return 'full';
+        if (FULL_POOL.test(message)) return 'full';
+        if (cfg?.fullPattern) {
+            try {
+                if (new RegExp(cfg.fullPattern, 'i').test(message)) return 'full';
+            } catch (e) {
+                console.warn('[Cast Generator] adaptiveDice.fullPattern is not a valid regular expression', e);
+            }
+        }
         return mode;
     }
     return 'full';
@@ -82,7 +94,7 @@ function roll(id) {
     }
     try {
         const message = lastPlayerMessage();
-        const mode = cast.json.adaptiveDice?.version === 1 ? encounterPool(message) : 'full';
+        const mode = cast.json.adaptiveDice?.version === 1 ? encounterPool(message, cast.json.adaptiveDice) : 'full';
         const text = cast.compiled.render(cryptoRandom, { player: ctx().name1 || 'the player' }, { message, encounterPool: mode });
         attempt.suppressed = !text && mode === 'quiet';
         attempt.status = text ? 'generated' : attempt.suppressed ? 'suppressed (Encounter pool: quiet)' : 'empty result';
@@ -236,6 +248,7 @@ function addCast(json, info) {
 async function loadAll() {
     casts.clear();
     builtins.clear();
+    hiddenBuiltins.clear();
     errors.length = 0;
     let files = [];
     try {
@@ -245,7 +258,12 @@ async function loadAll() {
     }
     for (const file of files) {
         try {
-            addCast(await fetchJson(new URL(`casts/${file}`, BASE)), { source: 'built-in', file });
+            const json = await fetchJson(new URL(`casts/${file}`, BASE));
+            if (settings().hidden.includes(json?.id)) {
+                hiddenBuiltins.set(json.id, file);
+                continue;
+            }
+            addCast(json, { source: 'built-in', file });
         } catch (e) {
             errors.push(`casts/${file}: ${e.message}`);
         }
@@ -348,6 +366,21 @@ async function storeNewCast(json) {
     save();
     await loadAll();
     return compiled;
+}
+
+// A built-in cast ships with the extension, so removing it only takes it off this list.
+async function hideBuiltin(id) {
+    const s = settings();
+    if (!s.hidden.includes(id)) s.hidden.push(id);
+    s.labels = s.labels.filter(x => x.id !== id);
+    s.disabled = s.disabled.filter(x => x !== id);
+    if (s.activeId === id) s.activeId = '';
+    recentRolls.delete(id);
+    lastSent.delete(id);
+    lastAttempt.delete(id);
+    promptStatus.delete(id);
+    save();
+    await loadAll();
 }
 
 async function removeImported(id) {
@@ -459,6 +492,11 @@ function drawList() {
             await removeImported(id);
             toastr.info('Cast removed');
         })));
+        else buttons.push(button('Remove', 'fa-trash-can', () => withAction(async () => {
+            if (!window.confirm('Remove the built-in cast "' + name + '" from the list? Restore built-in casts brings it back.')) return;
+            await hideBuiltin(id);
+            toastr.info('Cast removed from the list');
+        })));
         list.append(el('div', { className: 'castgen-cast' },
             el('div', { className: 'castgen-head' },
                 el('label', { className: 'checkbox_label' }, on, el('b', { textContent: name })),
@@ -466,6 +504,16 @@ function drawList() {
             code,
             cast.compiled.description ? el('div', { className: 'castgen-desc', textContent: cast.compiled.description }) : '',
             el('div', { className: 'castgen-buttons' }, ...buttons)));
+    }
+    if (hiddenBuiltins.size) {
+        const restore = el('div', { className: 'menu_button menu_button_icon', title: 'Put removed built-in casts back on the list' },
+            el('i', { className: 'fa-solid fa-rotate-left' }), el('span', { textContent: `Restore built-in casts (${hiddenBuiltins.size})` }));
+        restore.addEventListener('click', () => withAction(async () => {
+            settings().hidden = [];
+            save();
+            await loadAll();
+        }));
+        list.append(el('div', { className: 'castgen-buttons' }, restore));
     }
     for (const msg of errors) list.append(el('div', { className: 'castgen-error', textContent: msg }));
 }
