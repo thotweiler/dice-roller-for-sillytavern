@@ -476,3 +476,47 @@ test('replacement generation excludes discarded reply, but continuation preserve
     assert.match(geometryContext([...chat,{is_user:true,mes:'I say hello.'}],'Player',config,{type:'normal'}),/Discarded:/);
     assert.equal(chat.length,4);
 });
+
+
+test('opt-in requested layout excludes all ordinary candidates, while previews and old casts retain them',()=>{
+    const config=fixture();
+    config.adaptiveDice.requestedLayout=[0,1];
+    const c=compileCast(config);
+    for(const mode of ['quiet','open','full']){
+        const output=roll(c,'One anthro canine freshman aged 21–24.','requested-only',mode);
+        assert.equal(requested(output).length,1);
+        assert.doesNotMatch(output,/^(?:Student|Faculty) \d+:/m);
+        checkRow(requested(output)[0],groups.canine,'anthro');
+        assert.equal(field(requested(output)[0],'Standing'),'freshman');
+        assert.ok(Number(field(requested(output)[0],'Age'))>=21&&Number(field(requested(output)[0],'Age'))<=24);
+        assert.equal(requested(roll(c,'Two anthro canines; both freshmen aged 21–24.','two',mode)).length,2);
+    }
+    assert.equal(roll(c,'I look at the window.','quiet','quiet'),'');
+    assert.match(roll(c,'','preview','full'),/^Student 1:/m);
+    assert.match(roll(c,'I look at the window.','open','open'),/^Student 1:/m);
+    assert.match(roll(compiled,'One anthro canine freshman aged 21–24.','old','full'),/^Student 1:/m);
+    const invalid=fixture();
+    invalid.adaptiveDice.requestedLayout=[0,1,2];
+    assert.throws(()=>compileCast(invalid),/requestedLayout/);
+});
+
+test('standing landmark aliases and semicolon delimiters retain all supplied neutral measurements',()=>{
+    const prefix='anthro red wolf; 5,500 lb, 7 ft 1 in tall, 5 ft wide, hand 11 in long, arm 2 ft 10 in; ';
+    const values='eyes 6 ft 7 in, shoulders 5 ft 10 in, chest 5 ft 1 in, navel 4 ft 3 in, knees 2 ft';
+    const expected={form:'anthro',crown:85,eyes:79,shoulders:70,chest:61,navel:51,knees:24};
+    for(const label of ['standing heights from floor','standing landmarks']){
+        for(const suffix of [')','; stride estimate', '']){
+            assert.deepEqual(standingRecord(prefix+label+': '+values+suffix,'anthro'),expected);
+        }
+    }
+    const row='Requested 1 (student): Name: Example | Anthro: '+prefix+'standing landmarks: '+values+'; stride estimate';
+    const cfg={version:2,compactStanding:true,playerStanding:{form:'anthro',crown:60,eyes:56,width:15,depth:9}};
+    const compact=augmentStandingRow(row,cfg);
+    assert.ok(compact.startsWith(row));
+    const derived=compact.split(' | Standing geometry (in): ')[1].split(' | Posture estimates')[0];
+    assert.match(derived,/recorded landmarks in body; derived: hip=42.5/);
+    assert.doesNotMatch(derived,/\b(?:crown|eyes|shoulders|chest|navel|knees|width)=/);
+    assert.match(derived,/5 in above navel, 5 in below chest/);
+    assert.match(compact,/crouched eyes=59.9/);
+    assert.match(augmentStandingRow(row,{...cfg,compactStanding:false}),/Standing geometry \(in\): crown=85, eyes=79/);
+});
