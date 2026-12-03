@@ -16,6 +16,9 @@ const errors = [];
 // Keep the recent rolls and record whichever one actually went out with the request.
 const recentRolls = new Map();
 const lastSent = new Map();
+const lastAttempt = new Map();
+const promptStatus = new Map();
+let promptEventCount = 0;
 
 const ctx = () => SillyTavern.getContext();
 
@@ -64,16 +67,25 @@ function roll(id) {
     // Preserve the named macro of any older cast whose ID is active.
     if (id === 'active' && !casts.has(id)) id = s.activeId;
     const cast = casts.get(id);
-    if (!s.enabled || s.disabled.includes(id) || !cast) return '';
+    const attempt = { time: new Date().toISOString(), count: (lastAttempt.get(id)?.count ?? 0) + 1, cast: cast?.compiled.name ?? id, status: 'started' };
+    lastAttempt.set(id, attempt);
+    if (!s.enabled || s.disabled.includes(id) || !cast) {
+        attempt.status = !s.enabled ? 'dice disabled globally' : !cast ? 'cast not loaded' : 'cast disabled';
+        return '';
+    }
     try {
         const message = lastPlayerMessage();
         const text = cast.compiled.render(cryptoRandom, { player: ctx().name1 || 'the player' }, { message, encounterPool: cast.json.adaptiveDice?.version === 1 ? encounterPool(message) : 'full' });
+        attempt.status = text ? 'generated' : 'empty result (possibly intentional quiet scene)';
+        attempt.text = text;
         const list = recentRolls.get(id) ?? [];
         list.push(text);
         if (list.length > 12) list.shift();
         recentRolls.set(id, list);
         return text;
     } catch (e) {
+        attempt.status = 'generator error';
+        attempt.error = e?.message ?? String(e);
         console.error(`[Cast Generator] ${id} failed to roll`, e);
         return '';
     }
@@ -115,13 +127,51 @@ function unregisterMacro(id) {
     }
 }
 
-function noteSent({ chat, dryRun }) {
-    if (dryRun || !Array.isArray(chat)) return;
-    const text = chat.map(m => (typeof m?.content === 'string' ? m.content : Array.isArray(m?.content) ? m.content.map(p => p?.text ?? '').join('\n') : '')).join('\n');
-    for (const [id, list] of recentRolls) {
-        const sent = [...list].reverse().find(r => r && text.includes(r));
-        if (sent) lastSent.set(id, sent);
+const normalizeRoll = text => text.replace(/\s+/g, ' ').trim();
+function noteSent(data) {
+    const { chat, dryRun } = data ?? {};
+    if (dryRun || data?.dry_run) return;
+    promptEventCount++;
+    const time = new Date().toISOString();
+    const valid = Array.isArray(chat);
+    const text = valid ? chat.map(m => typeof m?.content === 'string' ? m.content : Array.isArray(m?.content) ? m.content.map(p => p?.text ?? '').join('\n') : '').join('\n') : '';
+    const normalized = normalizeRoll(text);
+    for (const id of casts.keys()) {
+        const list = recentRolls.get(id) ?? [];
+        const candidates = [...list].reverse().filter(r => r && r.trim());
+        const exact = valid && candidates.find(r => text.includes(r));
+        const formatted = !exact && valid && candidates.find(r => normalized.includes(normalizeRoll(r)));
+        const sent = exact || formatted;
+        promptStatus.set(id, { time, event: promptEventCount, messages: valid ? chat.length : null,
+            match: !valid ? 'unexpected prompt event payload' : exact ? 'exact match' : formatted ? 'whitespace-normalized match' : 'no matching nonempty roll' });
+        if (sent) lastSent.set(id, {text: sent, time, event: promptEventCount});
     }
+}
+
+function rollReport(id) {
+    const a = lastAttempt.get(id);
+    const p = promptStatus.get(id);
+    const confirmed = lastSent.get(id);
+    const s = settings();
+    const cast = casts.get(id);
+    const lines = [
+        'Loaded cast: ' + (cast?.compiled.name ?? id),
+        'Cast ID: ' + id,
+        'Active cast ID: ' + (s.activeId || '(none)'),
+        'Roll dice enabled: ' + (s.enabled && !s.disabled.includes(id)),
+        'Macro invocations this session: ' + (a?.count ?? 0),
+        'Latest macro result: ' + (a?.status ?? 'macro not invoked this session'),
+        'Non-dry-run prompt-ready events: ' + promptEventCount,
+        'Latest prompt match: ' + (p?.match ?? 'no prompt-ready event observed for this cast'),
+    ];
+    if (a?.time) lines.push('Macro time: ' + a.time);
+    if (a?.error) lines.push('Generator error: ' + a.error);
+    if (p?.time) lines.push('Prompt time: ' + p.time);
+    if (p?.messages != null) lines.push('Prompt messages: ' + p.messages);
+    if (confirmed) lines.push('\n--- LAST MATCHED ASSEMBLED PROMPT (' + confirmed.time + ') ---\n' + confirmed.text);
+    if (a?.text && a.text !== confirmed?.text) lines.push('\n--- LATEST GENERATED ROLL (NOT CONFIRMED IN PROMPT) ---\n' + a.text);
+    if (!confirmed) lines.push('\nNo nonempty roll has been matched to an assembled prompt this session.');
+    return lines.join('\n');
 }
 
 function registerAll() {
@@ -276,6 +326,8 @@ async function removeImported(id) {
     }
     recentRolls.delete(id);
     lastSent.delete(id);
+    lastAttempt.delete(id);
+    promptStatus.delete(id);
     save();
     await fetch('/api/files/delete', {
         method: 'POST',
@@ -363,7 +415,7 @@ function drawList() {
                 drawList();
             }),
             button('Preview', 'fa-dice', () => show(`${name}: preview roll (not sent)`, cast.compiled.render(cryptoRandom, { player: ctx().name1 || 'the player' }, { message: lastPlayerMessage() }))),
-            button('Last roll', 'fa-clock-rotate-left', () => show(`${name}: dice sent with the last reply`, lastSent.get(id) ?? 'Nothing sent yet this session.')),
+            button('Last roll', 'fa-clock-rotate-left', () => show(`${name}: roll diagnostics`, rollReport(id))),
             button('Export', 'fa-file-export', () => download(`${id}.json`, JSON.stringify({ ...cast.json, name }, null, 1))),
         ];
         if (cast.source === 'imported') buttons.push(button('Delete', 'fa-trash-can', () => withAction(async () => {
