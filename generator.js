@@ -1,3 +1,4 @@
+import { augmentStandingRow } from './geometry.js';
 // Cast Generator core. Turns a cast file into a dice block.
 // Nothing in here touches SillyTavern, so the same file runs in Node for testing.
 
@@ -1111,7 +1112,7 @@ export function compileCast(cast) {
             out.push('New-tier rolls: ' + tierRolls.join(' | '));
             if (traitOrders) out.push('Shuffled alignment keyword draw order: ' + traitOrders);
         }
-        return out.join('\n');
+        return out.map(line => augmentStandingRow(line, cast.geometry)).join('\n');
     }
 
     return {
