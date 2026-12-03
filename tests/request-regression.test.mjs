@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { compileCast, seededRandom } from '../generator.js';
-import { standingRecord, alignment, augmentStandingRow, liveRecord, geometryContext, generationHistory } from '../geometry.js';
+import { standingRecord, alignment, augmentStandingRow, liveRecord, geometryContext, generationHistory, resolveProfileName } from '../geometry.js';
 
 const list = items => ({type:'list',items});
 const range = (from,to) => ({type:'range',from,to});
@@ -519,4 +519,31 @@ test('standing landmark aliases and semicolon delimiters retain all supplied neu
     assert.match(derived,/5 in above navel, 5 in below chest/);
     assert.match(compact,/crouched eyes=59.9/);
     assert.match(augmentStandingRow(row,{...cfg,compactStanding:false}),/Standing geometry \(in\): crown=85, eyes=79/);
+});
+
+
+test('standing crown, standing gaze, and height difference are independent comparisons',()=>{
+    const row='Requested 1 (student): Name: Example Person | Anthro: 8,400 lb, 7 ft 8 in tall, 5 ft 11 in wide; standing heights from floor: eyes 7 ft 2 in, shoulders 6 ft 3 in, chest 5 ft 6 in, navel 4 ft 7 in, knees 2 ft 2 in';
+    const config={version:2,compactStanding:true,playerStanding:{form:'anthro',crown:60,eyes:56,width:15,depth:9}};
+    const out=augmentStandingRow(row,config);
+    assert.match(out,/standing player eyes: 1 in above navel, 10 in below chest/);
+    assert.match(out,/standing player crown: 5 in above navel, 6 in below chest/);
+    assert.match(out,/standing NPC eyes minus player eyes=30 in/);
+    assert.match(out,/standing height difference NPC minus player=32 in/);
+});
+
+test('live geometry resolves a unique short state name and separates center distance from envelope gap',()=>{
+    const profiles=new Map([['Example Person',{}],['Other Person',{}],['Other Name',{}]]);
+    assert.equal(resolveProfileName('Example',profiles),'Example Person');
+    assert.equal(resolveProfileName('EXAMPLE PERSON',profiles),'Example Person');
+    assert.equal(resolveProfileName('Other',profiles),null);
+    assert.equal(resolveProfileName('Missing',profiles),null);
+    const config={version:2,playerStanding:{form:'anthro',crown:60,eyes:56,width:15,depth:9}};
+    const chat=[{mes:'<npc>\nName: Example Person\nBody: anthro red wolf; 7 ft 8 in tall, 5 ft 11 in wide; standing heights from floor: eyes 7 ft 2 in, shoulders 6 ft 3 in, chest 5 ft 6 in, navel 4 ft 7 in, knees 2 ft 2 in\n</npc>\n<state>\nGeometry: Player; posture=standing; room=room; surface=floor; support=0; x=240; y=180; heading=0\nGeometry: Example; posture=standing; room=room; surface=floor; support=0; x=600; y=360; heading=180\n</state>'}];
+    const out=geometryContext(chat,'Player',config);
+    assert.match(out,/Example: standing/);
+    assert.match(out,/horizontal center distance=402.5 in/);
+    assert.match(out,/Player crown: 5 in above navel, 6 in below chest/);
+    assert.match(out,/eye difference Player minus Example=-30 in/);
+    assert.doesNotMatch(out,/geometry unknown/);
 });
