@@ -131,7 +131,17 @@ test('size selectors intersect with species and form despite tiny branch weights
         checkRow(rows[0],[sp],form);
         assert.equal(field(rows[0],'Size'),size);
     }
-    assert.match(requested(roll(c,'A huge tiny anthro wolf student.'))[0],/\[MISMATCH - No compatible/);
+    for(const seed of seeds){
+        for(const message of ['A huge tiny anthro wolf student.', 'A huge anthro wolf student beside a tiny table.']){
+            const rows=requested(roll(c,message,seed));
+            assert.equal(rows.length,1);
+            checkRow(rows[0],groups.wolf,'anthro');
+            assert.equal(field(rows[0],'Size'),undefined);
+        }
+        const invalid=requested(roll(c,'A huge tiny anthro Arcanine student.',seed));
+        assert.equal(invalid.length,1);
+        assert.match(invalid[0],/\[MISMATCH - No compatible/);
+    }
 });
 test('same species may appear in two requested records',()=>{const rows=requested(roll(compiled,'Two anthro red wolves.'));assert.equal(rows.length,2);rows.forEach(r=>checkRow(r,['red wolf'],'anthro'))});
 test('faculty standing, age and discipline resolve together',()=>{
