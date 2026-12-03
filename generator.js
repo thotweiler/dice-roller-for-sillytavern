@@ -776,8 +776,29 @@ export function compileCast(cast) {
         noteRefs(path, item.suffix || '');
     });
 
-    function render(rng = cryptoRandom, vars = {}, { message = '' } = {}) {
+    // Opt-in adaptive dice layouts. Unconfigured casts and previews retain their full layout.
+    let adaptiveOpen = null;
+    if (cast.adaptiveDice?.version === 1) {
+        const cfg = cast.adaptiveDice;
+        if (!Array.isArray(cfg.openLayout) || !cfg.openLayout.length) fail('adaptiveDice.openLayout', 'must contain layout indices');
+        if (new Set(cfg.openLayout).size !== cfg.openLayout.length) fail('adaptiveDice.openLayout', 'indices must be unique');
+        adaptiveOpen = cfg.openLayout.map(i => {
+            if (!Number.isInteger(i) || i < 0 || i >= cast.layout.length) fail('adaptiveDice.openLayout', 'invalid layout index');
+            const item = cast.layout[i];
+            const n = cfg.openRepeats?.[i];
+            if (n === undefined) return item;
+            if (!item || typeof item !== 'object' || !Number.isInteger(item.repeat) || !Number.isInteger(n) || n < 1 || n > item.repeat) fail('adaptiveDice.openRepeats', 'invalid repeat override');
+            return { ...item, repeat: n };
+        });
+        if (requests && !adaptiveOpen.some(item => item?.requests === true)) fail('adaptiveDice.openLayout', 'must preserve requested rows');
+    }
+
+    function render(rng = cryptoRandom, vars = {}, { message = '', encounterPool = 'full' } = {}) {
         const asked = requests && message ? requests.read(message) : [];
+        // Explicit requests always use the full layout, including all requested candidates.
+        // Quiet scenes without requests need no dice. Open scenes retain a small incidental pool.
+        if (adaptiveOpen && encounterPool === 'quiet' && !asked.length) return '';
+        const layout = adaptiveOpen && encounterPool === 'open' && !asked.length ? adaptiveOpen : cast.layout;
         const given = { player: 'the player', ...vars };
         const renderUsed = new Map();
         let lineUsed = new Map();
@@ -805,7 +826,7 @@ export function compileCast(cast) {
             },
         };
         const out = [];
-        for (const item of cast.layout) {
+        for (const item of layout) {
             lineUsed = new Map();
             if (typeof item === 'string') {
                 out.push(ctx.fill(item));
