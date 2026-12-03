@@ -39,6 +39,26 @@ function lastPlayerMessage() {
     return '';
 }
 
+// Only the opt-in cast uses this hint; the generator keeps full previews and
+// full layouts for explicit requests. Read the latest completed assistant state,
+// not an older state hidden inside chat history.
+function encounterPool(message) {
+    const chat = ctx().chat || [];
+    for (let i = chat.length - 1; i >= 0; i--) {
+        const m = chat[i];
+        if (m?.is_user || m?.is_system) continue;
+        const raw = String(m?.mes || '');
+        const state = raw.match(/<state>\s*([\s\S]*?)<\/state>\s*$/i);
+        const mode = state?.[1].match(/^Encounter pool:\s*(quiet|open)\s*$/im)?.[1]?.toLowerCase();
+        if (!mode) return 'full';
+        // Scene transitions, explicit requests for a new person or dice, and arrivals
+        // are reasons to keep the full pool even if the preceding state was quiet.
+        if (/\b(?:arriv(?:e|es|ed|ing|al)|enter(?:s|ed|ing)?|walk(?:s|ed|ing)?\s+in|comes?\s+in|knock(?:s|ed|ing)?|new\s+(?:person|people|character|roommate|student|faculty)|strangers?|introduc(?:e|es|ed|ing|tion)|generat(?:e|es|ed|ing)|roll\s+(?:the\s+)?dice|full\s+(?:dice|pool)|(?:head|go|walk|travel|move)(?:s|ed|ing)?\s+(?:to|towards?|into|out|away|outside|downstairs|upstairs)|waygate|portal)\b/i.test(message)) return 'full';
+        return mode;
+    }
+    return 'full';
+}
+
 function roll(id) {
     const s = settings();
     // Preserve the named macro of any older cast whose ID is active.
@@ -46,7 +66,8 @@ function roll(id) {
     const cast = casts.get(id);
     if (!s.enabled || s.disabled.includes(id) || !cast) return '';
     try {
-        const text = cast.compiled.render(cryptoRandom, { player: ctx().name1 || 'the player' }, { message: lastPlayerMessage() });
+        const message = lastPlayerMessage();
+        const text = cast.compiled.render(cryptoRandom, { player: ctx().name1 || 'the player' }, { message, encounterPool: cast.json.adaptiveDice?.version === 1 ? encounterPool(message) : 'full' });
         const list = recentRolls.get(id) ?? [];
         list.push(text);
         if (list.length > 12) list.shift();
