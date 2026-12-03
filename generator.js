@@ -511,7 +511,24 @@ function resolveCharacterFields(line, person, tier, config, rng) {
         const traits = base && config.speciesTraits[base];
         const strength = value('Breed nature');
         if (Array.isArray(traits) && traits.length) {
-            if (strength === 'one strong trait') parts[natureIndex] += ' (' + traits[Math.floor(rng() * traits.length)] + ')';
+            const pickN = count => {
+                const pool = [...traits];
+                const out = [];
+                const n = Math.min(count, pool.length);
+                for (let i = 0; i < n; i++) {
+                    const j = Math.floor(rng() * pool.length);
+                    out.push(pool.splice(j, 1)[0]);
+                }
+                return out;
+            };
+            const lvl = strength?.match(/^([1-6])\/6\b/)?.[1];
+            if (lvl === '1') parts[natureIndex] += ' (no breed tendencies)';
+            else if (lvl === '2') parts[natureIndex] += ' (' + pickN(1)[0] + ')';
+            else if (lvl === '3') parts[natureIndex] += ' (' + pickN(2).join(', ') + ')';
+            else if (lvl === '4') parts[natureIndex] += ' (' + pickN(3).join(', ') + ')';
+            else if (lvl === '5') parts[natureIndex] += ' (' + pickN(4).join(', ') + ')';
+            else if (lvl === '6') parts[natureIndex] += ' (' + traits.join(', ') + ')';
+            else if (strength === 'one strong trait') parts[natureIndex] += ' (' + traits[Math.floor(rng() * traits.length)] + ')';
             else if (strength === 'against type') parts[natureIndex] += ' (typical tendencies are not characteristic of this individual: ' + traits.join(', ') + ')';
             else if (['strong','moderate','faint'].includes(strength)) parts[natureIndex] += ' (' + traits.join(', ') + ')';
         }
