@@ -111,7 +111,9 @@ A `body` generator works sizes out from a rolled weight. Its settings sit in the
 
 `ladders` at the top of a cast file replace the built-in comparison wording, one list of
 `[threshold, text]` rungs per comparison, so a cast can word its comparisons its own way and
-extend them past the built-in top rungs.
+extend them past the built-in top rungs. A `fits` part can also name a ladder of its own with `"ladder"`, so one
+body part can get several comparisons (a hand that covers his head, and what one hand closes
+around), each on its own rungs.
 
 ## People your message asks for
 

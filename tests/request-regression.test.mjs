@@ -592,3 +592,15 @@ test('supernatural field labels can be named by the cast',()=>{
     assert.match(out,/Fae nature: 3\/6 — faint \([^)]+\); Breed displacement: partial/);
     assert.match(out,/Breed nature: 4\/6 — moderate \(/);
 });
+
+test('a fits part can use a ladder named by the cast',()=>{
+    const c=compileCast({format:'cast-generator/1',id:'grip',name:'Grip',player:{height:5,weight:100},
+        ladders:{grip:[[0.18,'closes around his forearm'],[1e9,'closes around his upper arm']]},
+        generators:{size:list(['5,000 lb, 8 ft 0 in tall, 6 ft 0 in wide']),
+            body:{type:'body',source:'size',fits:{label:'next to {player}',parts:[
+                {part:'hands',takes:'cover',plural:true,size:{height:0.125}},
+                {part:'one hand',takes:'cover',size:{height:0.125},ladder:'grip'}]}}},
+        layout:['{body}']});
+    const out=c.render(seededRandom('g'),{player:'Pat'},{message:''});
+    assert.match(out,/hands cover his head, one hand closes around his upper arm$/);
+});
