@@ -190,3 +190,38 @@ if(process.env.CAST_FILE){
         for(const person of p){assert.deepEqual([...person.species.forms],['anthro']);assert.deepEqual([...person.species.names].sort(),namesFor('canine').sort());assert.deepEqual(person.ageRange,[21,24]);assert.ok(person.contains.standingAge.includes('freshman'))}
     });
 }
+
+
+test('additive personality requests preserve random counts and deduplicate',()=>{
+    const cfg=fixture();
+    cfg.generators.temperament={type:'choose',count:2,items:['cheerful','sunny','reserved','curious','patient','direct','calm','witty'],exclusive:[['cheerful','sunny']],join:', '};
+    cfg.generators.insecurity={type:'list',items:['being misunderstood','being unprepared','being boring','being unreliable'],join:', '};
+    cfg.requests.tagFields={
+        temperament:{mode:'append',patterns:['\\btemperament:\\s*([^.!?;\\n]+)']},
+        insecurity:{mode:'append',patterns:['\\binsecurit(?:y|ies):\\s*([^.!?;\\n]+)']}
+    };
+    cfg.requests.rows.student+=' | Temperament: {temperament} | Insecurity: {insecurity}';
+    const c=compileCast(cfg);
+    for(const seed of seeds){
+        const cases=[
+            ['An anthro wolf student.',2,1,[],[]],
+            ['An anthro wolf student, temperament: cheerful and reserved; his insecurity: being boring.',4,2,['cheerful','reserved'],['being boring']],
+            ['An anthro wolf student, temperament: cheerful and cheerful; his insecurity: being boring and being boring.',3,2,['cheerful'],['being boring']],
+            ['An anthro wolf student, temperament: cheerful and sunny.',3,1,['sunny'],[]],
+            ['An anthro wolf student, insecurities: being boring and being unprepared.',2,3,[],['being boring','being unprepared']]
+        ];
+        for(const [message,nt,ni,traits,fears] of cases){
+            const rows=requested(roll(c,message,seed));
+            assert.equal(rows.length,1);
+            const t=field(rows[0],'Temperament').split(', ');
+            const i=field(rows[0],'Insecurity').split(', ');
+            assert.equal(t.length,nt);
+            assert.equal(i.length,ni);
+            assert.equal(new Set(t).size,nt);
+            assert.equal(new Set(i).size,ni);
+            for(const trait of traits)assert.ok(t.includes(trait));
+            for(const fear of fears)assert.ok(i.includes(fear));
+            assert.ok(!(t.includes('cheerful')&&t.includes('sunny')));
+        }
+    }
+});
