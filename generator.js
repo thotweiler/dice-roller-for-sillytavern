@@ -1112,7 +1112,7 @@ export function compileCast(cast) {
             out.push('New-tier rolls: ' + tierRolls.join(' | '));
             if (traitOrders) out.push('Shuffled alignment keyword draw order: ' + traitOrders);
         }
-        return out.map(line => augmentStandingRow(line, cast.geometry)).join('\n');
+        return out.join('\n').split('\n').map(line => augmentStandingRow(line, cast.geometry)).join('\n');
     }
 
     return {
