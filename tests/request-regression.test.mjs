@@ -256,3 +256,61 @@ test('six-level breed nature selects distinct species traits and preserves legac
         }
     }
 });
+
+
+test('supernatural nature and breed displacement across all six levels and four displacement modes',()=>{
+    const base=['loyal','alert','curious','patient','social','independent'];
+    const alignment=['loyal','patient','calm','generous','observant','determined'];
+    for(const kind of ['Hellhound','Cosmic cat'])for(let bl=1;bl<=6;bl++)for(let sl=1;sl<=6;sl++)for(const d of ['unchanged','partial','heavy','total']){
+        const superKey=kind==='Hellhound'?'Iron':'Celestial';
+        const nature=kind==='Hellhound'?'Hellhound':'Cosmic';
+        const cfg={format:'cast-generator/1',id:'neutral-nature',generators:{},
+            layout:[{repeat:1,item:'Default: anthro red wolf '+kind.toLowerCase()+' | Breed nature: '+bl+'/6 | '+kind+': '+superKey+'; '+nature+' nature: '+sl+'/6 — example; Breed displacement: '+d+'.'}],
+            rowResolution:{version:1,speciesTraits:{'red wolf':base},supernaturalTraits:{[superKey]:alignment}}};
+        const c=compileCast(cfg);
+        for(let i=0;i<16;i++){
+            const out=c.render(seededRandom(i));
+            assert.equal(out,c.render(seededRandom(i)));
+            const basePart=out.split(' | ')[1],superPart=out.split(' | ')[2];
+            const bn=bl===6?base.length:bl-1,sn=sl===6?alignment.length:sl-1;
+            const kept=(bl===1||sl===1||d==='unchanged')?bn:d==='total'?0:d==='heavy'?1:Math.max(1,Math.ceil(bn/2));
+            const baseTraits=base.filter(k=>new RegExp('\\b'+k+'\\b').test(basePart));
+            assert.equal(baseTraits.length,kept,basePart);
+            const superTraits=alignment.filter(k=>new RegExp('\\b'+k+'\\b').test(superPart));
+            assert.equal(superTraits.length,sn,superPart);
+            for(const k of superTraits)assert.equal(superPart.includes(k+' (reinforced)'),baseTraits.includes(k));
+            assert.ok(!superPart.includes('Breed displacement: .'));
+        }
+    }
+    const legacy={format:'cast-generator/1',id:'legacy-nature',generators:{},
+        layout:[{repeat:1,item:'Default: anthro red wolf hellhound | Breed nature: strong | Hellhound: Iron; Hellhound nature: 4/6 — example; Breed displacement: heavy.'}],
+        rowResolution:{version:1,speciesTraits:{'red wolf':base},supernaturalTraits:{Iron:alignment}}};
+    assert.match(compileCast(legacy).render(seededRandom(1)),/Breed displacement: heavy\./);
+});
+test('rank-up rolls retain quiet suppression and provide reproducible keyword orders',()=>{
+    const alignment=['loyal','patient','calm','generous','observant','determined'];
+    const cfg={format:'cast-generator/1',id:'rank-test',generators:{},
+        layout:['[DICE FOR THIS REPLY]',{repeat:2,item:'Student {i}'}],
+        adaptiveDice:{version:1,openLayout:[0,1],openRepeats:{1:1}},
+        rowResolution:{version:1,rankUp:{trigger:'\\b(?:awakens|rank up)\\b'},supernaturalTraits:{Iron:alignment}}};
+    for(const tier of ['Moderate','Strong','Extreme','Maximum']){
+        cfg.generators['superImpact'+tier]=list(['3/6']);
+        cfg.generators['breedDisplace'+tier]=list(['partial']);
+    }
+    const c=compileCast(cfg);
+    for(let i=0;i<32;i++){
+        const render=(message,encounterPool)=>c.render(seededRandom(i),{}, {message,encounterPool});
+        assert.equal(render('He studies.','quiet'),'');
+        const q=render('He awakens.','quiet');
+        assert.match(q,/RANK-UP/);
+        assert.doesNotMatch(q,/Student \d/);
+        assert.match(q,/Maximum: impact 3\/6, displacement partial/);
+        const shuffled=q.split('Shuffled alignment keyword draw order: Iron: ')[1].split(', ');
+        assert.deepEqual([...shuffled].sort(),[...alignment].sort());
+        assert.equal(q,render('He awakens.','quiet'));
+        assert.match(render('He awakens.','open'),/Student 1/);
+        assert.doesNotMatch(render('He awakens.','open'),/Student 2/);
+        assert.match(render('He awakens.','full'),/Student 2/);
+        assert.doesNotMatch(render('He studies.','full'),/RANK-UP/);
+    }
+});
