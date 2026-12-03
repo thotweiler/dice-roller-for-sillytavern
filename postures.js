@@ -8,16 +8,20 @@ const measure = (text,word) => {
     const m=String(text).match(new RegExp('(\\d+)\\s*ft(?:\\s*(\\d+)\\s*in)?\\s+'+word+'\\b|(\\d+)\\s*in\\s+'+word+'\\b','i'));
     return m ? Number(m[1]||0)*12+Number(m[2]||m[3]||0) : undefined;
 };
+const namedMeasure = (text,label) => {
+    const m=String(text).match(new RegExp('(?:^|[,;]\\s*)'+label+'\\s+(\\d+)\\s*ft(?:\\s*(\\d+)\\s*in)?|(?:^|[,;]\\s*)'+label+'\\s+(\\d+)\\s*in','i'));
+    return m ? Number(m[1]||0)*12+Number(m[2]||m[3]||0) : undefined;
+};
 export function bodyModel(record, body='', config={}) {
     if(!record)return null;
     const form=record.form||'anthro';
     const h=form==='feral'?record.shoulders:record.crown;
     if(!(h>0))return null;
     const width=record.width??measure(body,'wide');
-    const depth=record.depth??measure(body,'deep')??(form==='feral'?undefined:finite(width)?round(width*.85):undefined);
+    const depth=record.depth??measure(body,'deep')??(form==='feral'?round(h*.55):finite(width)?round(width*.85):undefined);
     const length=record.length??(form==='feral'?measure(body,'long'):undefined);
-    const head=record.headLength??(form==='feral'?measure(body,'head-length'):undefined)??(form==='feral'?round(h*.3):round(h*.14));
-    const arm=record.armLength??measure(body,'arm-length')??round(h*(form==='feral'?.5:.4));
+    const head=record.headLength??(form==='feral'?namedMeasure(body,'head'):undefined)??(form==='feral'?round(h*.3):round(h*.14));
+    const arm=record.armLength??namedMeasure(body,'arm')??round(h*(form==='feral'?.5:.4));
     const points={};
     for(const key of ['crown','eyes','shoulders','chest','navel','knees','elbow','wrist','hip'])if(finite(record[key]))points[key]=record[key];
     const estimated=[];
@@ -27,7 +31,7 @@ export function bodyModel(record, body='', config={}) {
     }else{
         set('hip',h*.94);set('eyes',h+head*.45);set('crown',h+head*.7);set('chest',h*.75);set('elbow',h*.5);set('wrist',h*.25);
     }
-    return {form,h,width,depth,length,head,arm,points,estimated,depthEstimated:form==='anthro'&&!finite(record.depth)&&!finite(measure(body,'deep'))};
+    return {form,h,width,depth,length,head,arm,points,estimated,depthEstimated:!finite(record.depth)&&!finite(measure(body,'deep'))};
 }
 export function projectPose(model, pose) {
     if(!model||!pose||!finite(pose.support)||pose.support<0)return null;
