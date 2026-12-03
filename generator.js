@@ -421,6 +421,12 @@ function compileRequests(spec, defs, noteRefs) {
                     found.push({start: m.index, end, got: {ageRange: [lo, hi]}});
                 }
             }
+            if (spec.ageBounds && !found.some(f => f.got.ageRange)) {
+                for (const m of sentence.matchAll(/\bfreshm[ae]n\s*[,:(]?\s*(\d{2})\s*[-–—]\s*(\d{2})(?=\s*[*).,;!?]*\s*$)/gi)) {
+                    const lo=Number(m[1]), hi=Number(m[2]);
+                    if (lo <= hi) found.push({start:m.index,end:m.index+m[0].length,got:{ageRange:[lo,hi]}});
+                }
+            }
             if (spec.tagFields) found.sort((a, b) => a.start - b.start || a.end - b.end);
             // "Two anthro canines; both freshmen aged 21–24" is one group, not three people.
             if (spec.groupClauses && !anchors.length && lastGroup.length > 1 && /^\s*[*_(]*\s*(?:both|all(?:\s+of\s+them)?)\b/i.test(sentence) && found.length) {
@@ -455,6 +461,32 @@ function compileRequests(spec, defs, noteRefs) {
                     }
                 }
                 merge(best, f.got);
+            }
+            // Bare descriptors extend the preceding request, including a singular roommate.
+            if (spec.groupClauses && made.length === 1 && lastGroup.length) {
+                const p = made[0];
+                const prefix = sentence.slice(0, p.at.start);
+                const suffix = sentence.slice(p.at.end);
+                const bareSpecies = p.species.names?.size &&
+                    /^\s*[*_(]*\s*(?:(?:a|an|one|two|three|four|five|six|a couple of|a pair of|[1-6])\s+)?(?:anthro(?:s|pomorphic)?|ferals?)?\s*$/i.test(prefix) &&
+                    /^[\s*_.!?,;:)]*$/.test(suffix);
+                const academicOnly = !p.species.names && !p.species.forms &&
+                    /^\s*[*_(]*\s*(?:(?:a|an|both|all|each)\s+)?(?:freshm[ae]n|sophomores?|juniors?|seniors?)\b/i.test(sentence) &&
+                    /^\s*(?:between\s+(?:the\s+)?ages?\s+\d{2}\s+and\s+\d{2}|(?:ages?|aged)\s+\d{2}\s*(?:[-–—]|to)\s*\d{2}|(?:,\s*)?\d{2}\s*[-–—]\s*\d{2})?[\s*_.!?,;:)]*$/i.test(suffix);
+                if ((bareSpecies && lastGroup.every(q => q.species.names === null) && p.count === lastGroup.length) ||
+                    (academicOnly && lastGroup.every(q => q.species.names?.size) && (lastGroup.length === 1 || /^\s*[*_(]*\s*(?:both|all|each)\b/i.test(sentence)))) {
+                    for (const q of lastGroup) {
+                        if (p.species.names) q.species.names = new Set(p.species.names);
+                        if (p.species.forms) q.species.forms = new Set(p.species.forms);
+                        if (p.tier) q.tier = p.tier;
+                        Object.assign(q.fix,p.fix);
+                        for (const [k,v] of Object.entries(p.contains)) (q.contains[k] ??= []).push(...v);
+                        for (const [k,v] of Object.entries(p.add)) (q.add[k] ??= []).push(...v);
+                        if (p.ageRange) q.ageRange = [...p.ageRange];
+                    }
+                    last = lastGroup[lastGroup.length - 1];
+                    continue;
+                }
             }
             // A bare counted species fragment may refine the immediately preceding
             // role-only group ("two roommates are inside. Two anthro canines.").
