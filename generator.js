@@ -542,6 +542,20 @@ export function compileCast(cast) {
                 gens[key] = ctx => {
                     const want = ctx.person;
                     if (want?.fix && key in want.fix) return def.template ? ctx.fill(want.fix[key]) : want.fix[key];
+                    // A requested row must choose a compatible form BEFORE rolling
+                    // its nested species/body generator. Preserve ordinary cast weights.
+                    if (cast.requests?.strictRowForms?.includes(key) && want?.species && (want.species.forms || want.species.names)) {
+                        const { forms, names } = want.species;
+                        const eligible = tpl => {
+                            const first = /^\{([A-Za-z][\w-]*)\}/.exec(tpl)?.[1];
+                            const branch = defs[first];
+                            return branch?.type === 'species' && Object.entries(branch.items || {}).some(([sp, fs]) =>
+                                (!names || names.has(sp)) && Object.keys(fs).some(f => !forms || forms.has(f)));
+                        };
+                        const v = table.pickWhere(ctx.rng, eligible);
+                        if (v === undefined) throw new Error('No compatible requested species/form branch for ' + key);
+                        return ctx.fill(v);
+                    }
                     const extra = [...new Set(want?.add?.[key] || [])].filter(v => table.values.includes(v));
                     if (extra.length) {
                         const candidates = table.values.filter(v => !extra.includes(v));
@@ -694,7 +708,10 @@ export function compileCast(cast) {
                     if (want) {
                         const fits = ([form, sp]) => (!want.forms || want.forms.has(form)) && (!want.names || want.names.has(sp));
                         pick = table.pickWhere(ctx.rng, fits);
-                        // a form that species never has gives way to the species
+                        if (pick === undefined && cast.requests?.strictRowForms && (want.names || want.forms)) {
+                            throw new Error('No compatible species/form in requested generator ' + key);
+                        }
+                        // Legacy casts retain the previous fallback.
                         if (pick === undefined && want.names) pick = table.pickWhere(ctx.rng, ([, sp]) => want.names.has(sp));
                     }
                     const [form, species] = pick ?? table.values[table.index(ctx.rng)];
