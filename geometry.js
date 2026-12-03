@@ -90,7 +90,20 @@ function parsePose(line) {
     return {name,pose};
 }
 
-export function geometryContext(chat, playerName, config) {
+// The reply being replaced may still be in ctx().chat when macros expand.
+ // In a single-narrator chat, its input is the history through the latest user turn.
+ // Preserve the selected reply for explicit continuation, never scan alternate swipes.
+export function generationHistory(chat, type) {
+    const history=Array.isArray(chat)?chat:[];
+    if(!['regenerate','swipe'].includes(type))return history;
+    for(let i=history.length-1;i>=0;i--){
+        if(history[i]?.is_user&&!history[i]?.is_system)return history.slice(0,i+1);
+    }
+    // Replacing an opening assistant message without any player input.
+    return [];
+}
+export function geometryContext(chat, playerName, config, {type}={}) {
+    chat=generationHistory(chat,type);
     if(![1,2].includes(config?.version))return '';
     const messages=(chat||[]).filter(m=>!m?.is_user&&!m?.is_system&&typeof m?.mes==='string');
     const state=messages.at(-1)?.mes.match(/<state>\s*([\s\S]*?)<\/state>\s*$/i)?.[1];
