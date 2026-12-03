@@ -65,7 +65,9 @@ export function augmentStandingRow(line, config) {
             (compact?'':'; width='+(model.width??'?'))+'; trunk depth='+(model.depth??'?')+(model.depthEstimated?' (estimated)':'')+
             (!compact&&model.form==='feral'?'; body length='+(model.length??'?'):'')+
             '; estimated landmarks: '+(model.estimated.join(', ')||'none')+
-            (Number.isFinite(player?.eyes)?'; standing player eyes: '+alignment(player.eyes,standing.landmarks):'')+crown+
+            (Number.isFinite(player?.eyes)?'; standing player eyes: '+alignment(player.eyes,standing.landmarks):'')+
+            (Number.isFinite(player?.crown)?'; standing player crown: '+alignment(player.crown,standing.landmarks):'')+
+            (Number.isFinite(player?.eyes)&&Number.isFinite(standing.landmarks.eyes)?'; standing NPC eyes minus player eyes='+Math.round((standing.landmarks.eyes-player.eyes)*10)/10+' in':'')+crown+
             ' | Posture estimates (in above own support; width x fore-aft extent; add support elevation): '+poses.join('; ');
     }
     return line+' | Standing geometry (in): '+formatPoints(record)+comparison+crown;
@@ -106,6 +108,18 @@ export function generationHistory(chat, type) {
     }
     // Replacing an opening assistant message without any player input.
     return [];
+}
+// Resolve a shortened state name only if it uniquely identifies a known profile.
+export function resolveProfileName(name, profiles) {
+    const normalize = x => String(x).trim().replace(/\s+/g,' ').toLowerCase();
+    const target=normalize(name);
+    if (!target) return null;
+    if (profiles.has(name)) return name;
+    const exact=[...profiles.keys()].filter(k=>normalize(k)===target);
+    if(exact.length===1)return exact[0];
+    if(exact.length>1)return null;
+    const prefix=[...profiles.keys()].filter(k=>normalize(k).startsWith(target+' '));
+    return prefix.length===1?prefix[0]:null;
 }
 export function geometryContext(chat, playerName, config, {type}={}) {
     chat=generationHistory(chat,type);
@@ -150,7 +164,8 @@ export function geometryContext(chat, playerName, config, {type}={}) {
             const support=surface&&Number.isFinite(surface.height)?surface.height:pose.support;
             const room=surface?.room||pose.room;
             const effective={...pose,support,room};
-            return {name,pose:effective,surface,projected:projectPose(profiles.get(name),effective)};
+            const profileName=resolveProfileName(name,profiles);
+            return {name,pose:effective,surface,projected:projectPose(profileName===null?undefined:profiles.get(profileName),effective)};
         });
         const out=['[GEOMETRY: previous completed state, inches. Non-standing poses and unrecorded dimensions are model estimates, not exact anatomy. Valid until movement changes posture, support or location. Same-room coordinates only.]'];
         for(const r of resolved){
@@ -171,6 +186,12 @@ export function geometryContext(chat, playerName, config, {type}={}) {
                 lines.push('eye difference '+a.name+' minus '+b.name+'='+pair.eyeDifference+' in');
                 lines.push(a.name+' eyes: '+alignment(a.projected.landmarks.eyes,b.projected.landmarks));
                 lines.push(b.name+' eyes: '+alignment(b.projected.landmarks.eyes,a.projected.landmarks));
+            }
+            if(Number.isFinite(a.projected.landmarks.crown))lines.push(a.name+' crown: '+alignment(a.projected.landmarks.crown,b.projected.landmarks));
+            if(Number.isFinite(b.projected.landmarks.crown))lines.push(b.name+' crown: '+alignment(b.projected.landmarks.crown,a.projected.landmarks));
+            if([a.pose.x,a.pose.y,b.pose.x,b.pose.y].every(Number.isFinite)){
+                const distance=Math.hypot(a.pose.x-b.pose.x,a.pose.y-b.pose.y);
+                lines.push('horizontal center distance='+Math.round(distance*10)/10+' in');
             }
             if(Number.isFinite(pair.envelopeGap))lines.push('horizontal envelope gap='+pair.envelopeGap+' in'+(pair.envelopesOverlap?' (overlap of bounding boxes, not proof of contact)':''));
             if(lines.length)out.push(a.name+' / '+b.name+': '+lines.join('; '));
