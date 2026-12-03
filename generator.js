@@ -1049,20 +1049,38 @@ export function compileCast(cast) {
         if (requests && !adaptiveOpen.some(item => item?.requests === true)) fail('adaptiveDice.openLayout', 'must preserve requested rows');
     }
 
+    // A cast may explicitly opt into a request-only layout. This applies even
+    // when a request arrives in a previously quiet scene or during full preview
+    // mode with a supplied message. Empty-message previews still use full layout.
+    let requestedOnly = null;
+    if (cast.adaptiveDice?.requestedLayout !== undefined) {
+        const indices = cast.adaptiveDice.requestedLayout;
+        if (!requests || !Array.isArray(indices) || !indices.length ||
+            new Set(indices).size !== indices.length ||
+            indices.some(i => !Number.isInteger(i) || i < 0 || i >= cast.layout.length))
+            fail('adaptiveDice.requestedLayout', 'must contain unique valid layout indices and a request generator');
+        requestedOnly = indices.map(i => cast.layout[i]);
+        if (requestedOnly.filter(item => item?.requests === true).length !== 1 ||
+            requestedOnly.some(item => typeof item !== 'string' && item?.requests !== true))
+            fail('adaptiveDice.requestedLayout', 'must contain one requests block and optional text headings only');
+    }
+
     const rankUpCfg = cast.rowResolution?.rankUp;
     const rankUpRe = rankUpCfg?.trigger ? new RegExp(rankUpCfg.trigger, 'i') : null;
 
     function render(rng = cryptoRandom, vars = {}, { message = '', encounterPool = 'full' } = {}) {
         const asked = requests && message ? requests.read(message) : [];
         const wantRankUp = Boolean(rankUpRe && message && rankUpRe.test(message));
-        // Explicit requests always use the full layout, including all requested candidates.
+        // Requests take their opt-in layout; older casts retain the full layout.
         // Quiet scenes without requests or rank-ups need no dice. Open scenes retain a small incidental pool.
         if (adaptiveOpen && encounterPool === 'quiet' && !asked.length && !wantRankUp) return '';
-        const layout = adaptiveOpen && encounterPool === 'quiet' && !asked.length && wantRankUp
-            ? []
-            : adaptiveOpen && encounterPool === 'open' && !asked.length
-                ? adaptiveOpen
-                : cast.layout;
+        const layout = requestedOnly && asked.length
+            ? requestedOnly
+            : adaptiveOpen && encounterPool === 'quiet' && !asked.length && wantRankUp
+                ? []
+                : adaptiveOpen && encounterPool === 'open' && !asked.length
+                    ? adaptiveOpen
+                    : cast.layout;
         const given = { player: 'the player', ...vars };
         const renderUsed = new Map();
         let lineUsed = new Map();
