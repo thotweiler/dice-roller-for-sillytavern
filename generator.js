@@ -934,7 +934,8 @@ export function compileCast(cast) {
                             case 'gas': case 'liquid': case 'solid':
                                 if (!(f.per > 0)) fail(at, 'per must be the liters a 155 lb body puts out at once');
                                 return { ...f, ladder: ladder(f.takes) };
-                            default: return { ...f, ladder: ladder(f.takes), size: need('size') };
+                            // A part can name its own ladder from the cast's ladders: {"takes": "cover", "ladder": "grip"}.
+                            default: return { ...f, ladder: ladder(f.ladder || f.takes), size: need('size') };
                         }
                     });
                     noteRefs(key, fits.label || '');
