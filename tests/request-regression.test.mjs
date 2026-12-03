@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { compileCast, seededRandom } from '../generator.js';
+import { standingRecord, alignment, augmentStandingRow, liveRecord, geometryContext } from '../geometry.js';
 
 const list = items => ({type:'list',items});
 const range = (from,to) => ({type:'range',from,to});
@@ -313,4 +314,61 @@ test('rank-up rolls retain quiet suppression and provide reproducible keyword or
         assert.match(render('He awakens.','full'),/Student 2/);
         assert.doesNotMatch(render('He studies.','full'),/RANK-UP/);
     }
+});
+
+
+test('geometry: standing heights, support offsets, posture uncertainty and latest-state scope',()=>{
+    const cfg={version:1,playerStanding:{crown:60,eyes:56,shoulders:49,chest:43,navel:36}};
+    const body=(h,e,s,c,n,k)=>h+' tall, 2,750 lb; standing heights from floor: eyes '+e+', shoulders '+s+', chest '+c+', navel '+n+', knees '+k+')';
+    const marco=body('6 ft 2 in','5 ft 9 in','5 ft 1 in','4 ft 5 in','3 ft 8 in','1 ft 9 in');
+    const record=standingRecord(marco,'anthro');
+    assert.deepEqual(record,{form:'anthro',crown:74,eyes:69,shoulders:61,chest:53,navel:44,knees:21});
+    assert.equal(alignment(56,record),'3 in above chest, 5 in below shoulders');
+    const jalil=standingRecord(body('7 ft 9 in','7 ft 2 in','6 ft 4 in','5 ft 7 in','4 ft 8 in','2 ft 2 in'),'anthro');
+    assert.equal(alignment(56,jalil),'level with navel');
+    assert.equal(alignment(60,record),'7 in above chest, 1 in below shoulders');
+    const feral=standingRecord('16 ft 7 in tall at the shoulder; standing heights from floor: shoulders/back 16 ft 7 in, chest 12 ft 5 in, elbow 8 ft 4 in, wrist 4 ft 2 in)','feral');
+    assert.equal(feral.shoulders,199);
+    assert.equal(feral.eyes,undefined);
+    assert.equal(feral.crown,undefined);
+    for(let height=66;height<=108;height++){
+        for(let support=0;support<=36;support+=3){
+            const standing={form:'anthro',crown:height,eyes:height-5,chest:Math.round(height*.72)};
+            const live=liveRecord({posture:'standing',support},standing);
+            assert.equal(live.crown,height+support);
+            assert.equal(live.eyes,height-5+support);
+            assert.equal(live.chest,standing.chest+support);
+        }
+    }
+    assert.deepEqual(liveRecord({posture:'seated',support:24},record),{});
+    assert.deepEqual(liveRecord({posture:'seated',support:24,eyes:56},record),{eyes:56});
+    assert.deepEqual(liveRecord({posture:'standing'},record),{});
+    assert.deepEqual(liveRecord({posture:'seated',support:24,eyes:12},record),{});
+    assert.equal(augmentStandingRow('Requested 1 (student): Name: Marco | Anthro: '+marco,cfg).split('Standing geometry (in): ')[1],
+        'crown=74, eyes=69, shoulders=61, chest=53, navel=44, knees=21; standing player eyes: 3 in above chest, 5 in below shoulders; standing height difference NPC minus player=14 in');
+    assert.equal(augmentStandingRow('Category: wolf',cfg),'Category: wolf');
+    const card='<npc>\nName: Marco\nBody: anthro wolf; '+marco+'\n</npc>';
+    const state='<state>\nGeometry: Player; posture=standing; support=0\nGeometry: Marco; posture=standing; support=12\n</state>';
+    const chat=[{mes:card},{mes:state},{is_user:true,mes:'I walk away.'}];
+    const out=geometryContext(chat,'Player',cfg);
+    assert.match(out,/previous completed state/);
+    assert.match(out,/Marco: standing; support=12; crown=86, eyes=81/);
+    assert.doesNotMatch(geometryContext([...chat,{mes:'<state>\nGeometry: Player; posture=standing; support=0\n</state>'}],'Player',cfg),/Marco/);
+    assert.equal(geometryContext([...chat,{mes:'No completed state.'}],'Player',cfg),'');
+    assert.equal(geometryContext(chat,'Player',{}),'');
+});
+test('geometry: each individual repeated dice row receives its own static resolution, legacy and quiet mode unchanged',()=>{
+    const cfg={format:'cast-generator/1',id:'geometry-fixture',generators:{},
+        layout:['Dice',{repeat:3,item:'Student {i}: Name: Example | Anthro: 6 ft 2 in tall; standing heights from floor: eyes 5 ft 9 in, shoulders 5 ft 1 in, chest 4 ft 5 in)'}],
+        adaptiveDice:{version:1,openLayout:[0,1],openRepeats:{1:1}},
+        geometry:{version:1,playerStanding:{crown:60,eyes:56}}};
+    const c=compileCast(cfg);
+    const full=c.render(seededRandom(1));
+    const lines=full.split('\n').filter(x=>x.startsWith('Student '));
+    assert.equal(lines.length,3);
+    for(const line of lines)assert.match(line,/Standing geometry \(in\): crown=74, eyes=69, shoulders=61, chest=53; standing player eyes: 3 in above chest, 5 in below shoulders/);
+    assert.equal(c.render(seededRandom(1),{},{encounterPool:'quiet'}),'');
+    assert.equal(c.render(seededRandom(1),{},{encounterPool:'open'}).split('\n').filter(x=>x.includes('Standing geometry (in)')).length,1);
+    delete cfg.geometry;
+    assert.doesNotMatch(compileCast(cfg).render(seededRandom(1)),/Standing geometry/);
 });
