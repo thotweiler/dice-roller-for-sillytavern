@@ -67,7 +67,7 @@ function roll(id) {
     // Preserve the named macro of any older cast whose ID is active.
     if (id === 'active' && !casts.has(id)) id = s.activeId;
     const cast = casts.get(id);
-    const attempt = { time: new Date().toISOString(), count: (lastAttempt.get(id)?.count ?? 0) + 1, cast: cast?.compiled.name ?? id, status: 'started' };
+    const attempt = { time: new Date().toISOString(), count: (lastAttempt.get(id)?.count ?? 0) + 1, cast: cast?.compiled.name ?? id, status: 'started', promptEvent: promptEventCount };
     lastAttempt.set(id, attempt);
     if (!s.enabled || s.disabled.includes(id) || !cast) {
         attempt.status = !s.enabled ? 'dice disabled globally' : !cast ? 'cast not loaded' : 'cast disabled';
@@ -75,8 +75,10 @@ function roll(id) {
     }
     try {
         const message = lastPlayerMessage();
-        const text = cast.compiled.render(cryptoRandom, { player: ctx().name1 || 'the player' }, { message, encounterPool: cast.json.adaptiveDice?.version === 1 ? encounterPool(message) : 'full' });
-        attempt.status = text ? 'generated' : 'empty result (possibly intentional quiet scene)';
+        const mode = cast.json.adaptiveDice?.version === 1 ? encounterPool(message) : 'full';
+        const text = cast.compiled.render(cryptoRandom, { player: ctx().name1 || 'the player' }, { message, encounterPool: mode });
+        attempt.suppressed = !text && mode === 'quiet';
+        attempt.status = text ? 'generated' : attempt.suppressed ? 'suppressed (Encounter pool: quiet)' : 'empty result';
         attempt.text = text;
         const list = recentRolls.get(id) ?? [];
         list.push(text);
@@ -142,8 +144,10 @@ function noteSent(data) {
         const exact = valid && candidates.find(r => text.includes(r));
         const formatted = !exact && valid && candidates.find(r => normalized.includes(normalizeRoll(r)));
         const sent = exact || formatted;
+        const attempt = lastAttempt.get(id);
+        const suppressed = !sent && attempt?.suppressed && attempt.promptEvent === promptEventCount - 1;
         promptStatus.set(id, { time, event: promptEventCount, messages: valid ? chat.length : null,
-            match: !valid ? 'unexpected prompt event payload' : exact ? 'exact match' : formatted ? 'whitespace-normalized match' : 'no matching nonempty roll' });
+            match: !valid ? 'unexpected prompt event payload' : exact ? 'exact match' : formatted ? 'whitespace-normalized match' : suppressed ? 'intentionally suppressed (Encounter pool: quiet)' : 'no matching nonempty roll' });
         if (sent) lastSent.set(id, {text: sent, time, event: promptEventCount});
     }
 }
@@ -170,7 +174,11 @@ function rollReport(id) {
     if (p?.messages != null) lines.push('Prompt messages: ' + p.messages);
     if (confirmed) lines.push('\n--- LAST MATCHED ASSEMBLED PROMPT (' + confirmed.time + ') ---\n' + confirmed.text);
     if (a?.text && a.text !== confirmed?.text) lines.push('\n--- LATEST GENERATED ROLL (NOT CONFIRMED IN PROMPT) ---\n' + a.text);
-    if (!confirmed) lines.push('\nNo nonempty roll has been matched to an assembled prompt this session.');
+    if (p?.match === 'intentionally suppressed (Encounter pool: quiet)') {
+        lines.push('\nLatest prompt event followed an intentional quiet-mode suppression. Any matched roll above is historical.');
+    } else if (a?.suppressed && a.promptEvent === promptEventCount) {
+        lines.push('\nLatest macro intentionally produced no dice (quiet mode); not yet confirmed by a prompt event.');
+    } else if (!confirmed) lines.push('\nNo nonempty roll has been matched to an assembled prompt this session.');
     return lines.join('\n');
 }
 
