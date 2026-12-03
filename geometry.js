@@ -11,10 +11,11 @@ export function standingRecord(body, form) {
     const h = inches(height[1]);
     if (!(h > 0)) return null;
     const result = {form, [form==='anthro'?'crown':'shoulders']:h};
-    const part = body.match(/standing heights from floor:\s*([^)]*)/i)?.[1];
+    // Accept both established natural-language labels, stopping at the next field.
+    const part = body.match(/standing (?:heights from floor|landmarks):\s*([^);|\r\n]*)/i)?.[1];
     if (!part) return result;
     for (const label of ['eyes','shoulders','shoulders/back','chest','navel','knees','elbow','wrist']) {
-        const m = part.match(new RegExp('(?:^|,\\s*)'+label+'\\s+(\\d+\\s*ft(?:\\s*\\d+\\s*in)?|\\d+\\s*in)(?=\\s*(?:,|$))','i'));
+        const m = part.match(new RegExp('(?:^|,\\s*)'+label+'\\s*(?::\\s*|=\\s*|\\s+)(\\d+\\s*ft(?:\\s*\\d+\\s*in)?|\\d+\\s*in)(?=\\s*(?:,|$))','i'));
         const v = m ? inches(m[1]) : null;
         const key = label === 'shoulders/back' ? 'shoulders' : label;
         if (v !== null && v >= 0 && v <= h && !(key in result)) result[key]=v;
@@ -56,9 +57,13 @@ export function augmentStandingRow(line, config) {
             const p=projectPose(model,{posture,support:0});
             return posture+' eyes='+ (p?.landmarks.eyes??'?')+', footprint='+ (p?.envelope?p.envelope.width+'x'+p.envelope.depth:'?');
         });
-        return line+' | Standing geometry (in): '+formatPoints(standing.landmarks)+
-            '; width='+(model.width??'?')+'; trunk depth='+(model.depth??'?')+(model.depthEstimated?' (estimated)':'')+
-            (model.form==='feral'?'; body length='+(model.length??'?'):'')+
+        // Compact output retains recorded body measurements once in the body
+        // field. Only derived landmark values and comparisons are repeated here.
+        const compact=config.compactStanding===true;
+        const points=compact?Object.fromEntries(Object.entries(standing.landmarks).filter(([k])=>!(k in record))):standing.landmarks;
+        return line+' | Standing geometry (in): '+(compact?'recorded landmarks in body; derived: ':'')+(formatPoints(points)||'none')+
+            (compact?'':'; width='+(model.width??'?'))+'; trunk depth='+(model.depth??'?')+(model.depthEstimated?' (estimated)':'')+
+            (!compact&&model.form==='feral'?'; body length='+(model.length??'?'):'')+
             '; estimated landmarks: '+(model.estimated.join(', ')||'none')+
             (Number.isFinite(player?.eyes)?'; standing player eyes: '+alignment(player.eyes,standing.landmarks):'')+crown+
             ' | Posture estimates (in above own support; width x fore-aft extent; add support elevation): '+poses.join('; ');
