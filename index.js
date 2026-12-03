@@ -169,6 +169,7 @@ function noteSent(data) {
             match: !valid ? 'unexpected prompt event payload' : exact ? 'exact match' : formatted ? 'whitespace-normalized match' : suppressed ? 'intentionally suppressed (Encounter pool: quiet)' : 'no matching nonempty roll' });
         if (sent) lastSent.set(id, {text: sent, time, event: promptEventCount});
     }
+    drawStatus();
 }
 
 function rollReport(id) {
@@ -444,8 +445,7 @@ function drawList() {
     select.value = s.activeId;
     select.disabled = busy || !entries.length;
     const alias = document.getElementById('castgen_active_macro');
-    alias.textContent = casts.has('active') ? 'Active macro unavailable: a legacy cast uses the ID active. Use its individual macro instead.' : '{{castdice-active}}';
-    alias.title = casts.has('active') ? '' : 'Copy active cast macro';
+    alias.hidden = casts.has('active');
     list.replaceChildren();
     if (!casts.size) list.append(el('div', { className: 'castgen-empty', textContent: 'No casts loaded.' }));
     for (const [id, cast] of entries.filter(([id]) => id === s.activeId)) {
@@ -455,11 +455,7 @@ function drawList() {
             s.disabled = s.disabled.filter(x => x !== id);
             if (!on.checked) s.disabled.push(id);
             save();
-        });
-        const code = el('code', { className: 'castgen-macro', textContent: macro, title: 'Copy' });
-        code.addEventListener('click', async () => {
-            await navigator.clipboard?.writeText(macro);
-            toastr.info(`${macro} copied`);
+            drawStatus();
         });
         const button = (label, icon, fn) => {
             const b = el('div', { className: 'menu_button menu_button_icon', title: label }, el('i', { className: `fa-solid ${icon}` }), el('span', { textContent: label }));
@@ -469,6 +465,14 @@ function drawList() {
         const source = cast.source === 'imported' && builtins.has(id) ? 'imported, replaces built-in' : cast.source;
         const name = castName(id, cast);
         const buttons = [
+            button('Copy macro', 'fa-copy', async () => {
+                try {
+                    await navigator.clipboard.writeText(macro);
+                    toastr.info(`${macro} copied. It rolls this cast whichever cast is selected.`);
+                } catch {
+                    toastr.info(`Copy ${macro} into a preset.`);
+                }
+            }),
             button('Save as', 'fa-copy', () => withAction(async () => {
                 const label = window.prompt('Name for the new cast', name + ' (copy)');
                 if (!label?.trim()) return;
@@ -501,7 +505,6 @@ function drawList() {
             el('div', { className: 'castgen-head' },
                 el('label', { className: 'checkbox_label' }, on, el('b', { textContent: name })),
                 el('small', { textContent: source })),
-            code,
             cast.compiled.description ? el('div', { className: 'castgen-desc', textContent: cast.compiled.description }) : '',
             el('div', { className: 'castgen-buttons' }, ...buttons)));
     }
@@ -516,6 +519,31 @@ function drawList() {
         list.append(el('div', { className: 'castgen-buttons' }, restore));
     }
     for (const msg of errors) list.append(el('div', { className: 'castgen-error', textContent: msg }));
+    drawStatus();
+}
+
+// One line under the dropdown saying whether the dice are reaching the prompt.
+function drawStatus() {
+    const box = document.getElementById('castgen_status');
+    if (!box) return;
+    const s = settings();
+    const id = s.activeId;
+    const p = promptStatus.get(id);
+    let text;
+    let warn = false;
+    if (!s.enabled) [text, warn] = ['Roll dice is off, so every cast macro comes out blank.', true];
+    else if (casts.has('active')) [text, warn] = ['A cast uses the ID "active", so {{castdice-active}} rolls that cast. Use each cast\'s own macro instead.', true];
+    else if (!casts.has(id)) [text, warn] = [casts.size ? 'Pick a cast above.' : 'Import a cast file to start.', true];
+    else if (s.disabled.includes(id)) [text, warn] = ['This cast is switched off by its checkbox below.', true];
+    else if (!p) text = 'Ready: the dice roll with your next reply.';
+    else {
+        const at = new Date(p.time).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+        if (p.match === 'exact match' || p.match === 'whitespace-normalized match') text = `Working: dice went out with the last reply (${at}).`;
+        else if (p.match.startsWith('intentionally suppressed')) text = `Working: the last reply (${at}) was a quiet scene with nobody new, so it needed no dice.`;
+        else [text, warn] = [`The last reply (${at}) had no dice from this cast. Check that {{castdice-active}} is in a prompt your preset has switched on.`, true];
+    }
+    box.textContent = text;
+    box.classList.toggle('castgen-warn', warn);
 }
 
 function drawPanel() {
@@ -530,7 +558,9 @@ function drawPanel() {
       <label class="checkbox_label" title="Off: every cast macro comes out blank"><input type="checkbox" id="castgen_enabled"> <span>Roll dice</span></label>
       <label for="castgen_active">Active cast</label>
       <select id="castgen_active" class="text_pole" disabled></select>
-      <div><small>Macro for the selected cast:</small> <code class="castgen-macro" id="castgen_active_macro" role="button" tabindex="0">{{castdice-active}}</code></div>
+      <div class="castgen-hint"><small>The selected cast rolls by itself for every reply, wherever <code>{{castdice-active}}</code> is in your preset. There is nothing to click.</small>
+        <i class="castgen-copy fa-solid fa-copy" id="castgen_active_macro" role="button" tabindex="0" title="Copy {{castdice-active}} to paste into a preset"></i></div>
+      <div class="castgen-status" id="castgen_status"></div>
       <div id="castgen_list"></div>
       <div class="castgen-buttons">
         <div class="menu_button menu_button_icon" id="castgen_import"><i class="fa-solid fa-file-import"></i><span>Import cast file</span></div>
@@ -552,6 +582,7 @@ function drawPanel() {
     enabled.addEventListener('change', () => {
         s.enabled = enabled.checked;
         save();
+        drawStatus();
     });
     const select = document.getElementById('castgen_active');
     select.addEventListener('change', () => { if (!busy && casts.has(select.value)) selectCast(select.value); });

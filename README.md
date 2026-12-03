@@ -21,7 +21,9 @@ files and stays until you delete it.
 
 - **Roll dice**: off makes every cast macro come out blank.
 - **Active cast** selects a saved cast. The selection is remembered in SillyTavern settings.
-- `{{castdice-active}}` rolls the selected cast; a cast's own `{{castdice-<id>}}` macro rolls that cast whichever is selected.
+- `{{castdice-active}}` rolls the selected cast by itself every time SillyTavern builds a prompt. Put it in your preset once; switching casts, switching presets and restarting SillyTavern need nothing else. The copy icon beside it only copies the macro.
+- The status line under the dropdown says whether the dice went out with the last reply, whether that reply was a quiet scene that needed none, or whether the prompt had no dice from the selected cast (usually a preset without the macro, or with its prompt switched off).
+- **Copy macro** copies the selected cast's own `{{castdice-<id>}}` macro, which rolls that cast whichever one is selected.
 - The checkbox by the cast's name turns that one cast off.
 - **Import cast file** saves a cast and selects it. If the ID is already taken, a numbered ID is assigned instead of overwriting the saved cast.
 - **Save as** duplicates the selected cast under a new name and ID.

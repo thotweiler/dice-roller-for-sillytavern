@@ -16,11 +16,32 @@
     opacity: 0.7;
 }
 
-.castgen-settings .castgen-macro {
+.castgen-settings .castgen-hint {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    margin: 4px 0;
+}
+
+.castgen-settings .castgen-copy {
     cursor: pointer;
-    display: inline-block;
-    margin: 2px 0;
-    user-select: all;
+    opacity: 0.7;
+    padding-top: 2px;
+}
+
+.castgen-settings .castgen-copy:hover {
+    opacity: 1;
+}
+
+.castgen-settings .castgen-status {
+    font-size: 0.9em;
+    margin: 2px 0 6px;
+    opacity: 0.85;
+}
+
+.castgen-settings .castgen-status.castgen-warn {
+    color: var(--warning, #e5a00d);
+    opacity: 1;
 }
 
 .castgen-settings .castgen-desc {
