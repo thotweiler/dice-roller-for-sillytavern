@@ -91,7 +91,48 @@ test('literal species and category × compatible form matrix',()=>{
         }
     }
 });
-test('impossible form is rejected, not silently replaced',()=>assert.throws(()=>roll(compiled,'An anthro Arcanine student.'),/compatible/));
+test('impossible form is rejected locally',()=>{
+    const output=roll(compiled,'An anthro Arcanine student.');
+    const rows=requested(output);
+    assert.equal(rows.length,1);
+    assert.match(rows[0],/\[MISMATCH - No compatible/);
+    assert.equal(output.split('\n').filter(s=>/^Student \d+:/.test(s)).length,4);
+    assert.equal(output.split('\n').filter(s=>/^Faculty \d+:/.test(s)).length,3);
+});
+test('one impossible request preserves valid requests before and after it',()=>{
+    for(const seed of seeds){
+        const output=roll(compiled,'An anthro red wolf student. An anthro Arcanine student. A feral arctic wolf student.',seed);
+        const rows=requested(output);
+        assert.equal(rows.length,3);
+        checkRow(rows[0],['red wolf'],'anthro');
+        assert.match(rows[1],/\[MISMATCH - No compatible/);
+        checkRow(rows[2],['arctic wolf'],'feral');
+        assert.equal(output.split('\n').filter(s=>/^Student \d+:/.test(s)).length,4);
+    }
+});
+test('size selectors intersect with species and form despite tiny branch weights',()=>{
+    const cfg=fixture(),g=cfg.generators;
+    for(const tier of ['Student','Faculty']){
+        const k='rowForm'+tier;
+        g[k].items=Object.fromEntries(g[k].items.map(v=>[v,2084]));
+        for(const form of ['anthro','feral'])for(const size of ['Small','Large']){
+            const key=tier.toLowerCase()+form+'Size'+size;
+            g[key]=list([size.toLowerCase()]);
+            g[k].items['{species'+form+'} | Size: {'+key+'}']=0.000002;
+        }
+    }
+    for(const [word,size] of [['huge','sizelarge'],['tiny','sizesmall']]){
+        cfg.requests.fields.push({match:'\\b'+word+'\\b',contains:{rowFormStudent:size,rowFormFaculty:size}});
+    }
+    const c=compileCast(cfg);
+    for(const seed of seeds)for(const [form,sp] of [['anthro','rottweiler'],['feral','red wolf'],['anthro','Lucario'],['feral','Arcanine']])for(const role of ['student','lecturer'])for(const [word,size] of [['huge','large'],['tiny','small']]){
+        const rows=requested(roll(c,'A '+word+' '+form+' '+sp+' '+role+'.',seed));
+        assert.equal(rows.length,1);
+        checkRow(rows[0],[sp],form);
+        assert.equal(field(rows[0],'Size'),size);
+    }
+    assert.match(requested(roll(c,'A huge tiny anthro wolf student.'))[0],/\[MISMATCH - No compatible/);
+});
 test('same species may appear in two requested records',()=>{const rows=requested(roll(compiled,'Two anthro red wolves.'));assert.equal(rows.length,2);rows.forEach(r=>checkRow(r,['red wolf'],'anthro'))});
 test('faculty standing, age and discipline resolve together',()=>{
     for(const seed of seeds){const rows=requested(roll(compiled,'An anthro wolf lecturer aged 40.',seed));assert.equal(rows.length,1);assert.equal(field(rows[0],'Standing'),'lecturer');assert.equal(field(rows[0],'Age'),'40');assert.equal(field(rows[0],'Field'),'Biology');assert.equal(field(rows[0],'Faculty Age'),undefined)}
