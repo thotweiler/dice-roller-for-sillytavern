@@ -600,8 +600,13 @@ export function compileCast(cast) {
                             return branch?.type === 'species' && Object.entries(branch.items || {}).some(([sp, fs]) =>
                                 (!names || names.has(sp)) && Object.keys(fs).some(f => !forms || forms.has(f)));
                         };
-                        const has = want?.contains?.[key];
-                        const v = table.pickWhere(ctx.rng, tpl => eligible(tpl) && (!has || has.every(t => tpl.toLowerCase().includes(t))));
+                        const has = want?.contains?.[key] || [];
+                        // Size words are approximate sentence-level hints, not
+                        // dimensional constraints. Contradictory hints cancel,
+                        // but all other explicit constraints still apply.
+                        const conflictingSizes = has.includes('sizelarge') && has.includes('sizesmall');
+                        const required = conflictingSizes ? has.filter(t => t !== 'sizelarge' && t !== 'sizesmall') : has;
+                        const v = table.pickWhere(ctx.rng, tpl => eligible(tpl) && required.every(t => tpl.toLowerCase().includes(t)));
                         if (v === undefined) throw new RequestMismatchError('No compatible requested species/form/size branch for ' + key);
                         return ctx.fill(v);
                     }
