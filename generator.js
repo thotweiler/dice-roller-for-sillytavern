@@ -377,7 +377,7 @@ function compileRequests(spec, defs, noteRefs) {
         const people = [];
         let last = null;
         let lastGroup = [];
-        for (const sentence of String(message).split(/(?<=[.!?;])\s+|\n+/)) {
+        for (const sentence of String(message).replace(/<(scene-task|player-pose)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '\n').split(/(?<=[.!?;])\s+|\n+/)) {
             if (!sentence.trim()) continue;
             // who this sentence brings up
             let anchors = [];
