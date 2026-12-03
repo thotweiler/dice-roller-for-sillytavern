@@ -1,3 +1,4 @@
+import { geometryContext } from './geometry.js';
 // Cast Generator for SillyTavern.
 // Each cast file becomes a macro, {{castdice-<id>}}, that rolls a fresh dice block every time
 // SillyTavern fills in the prompt. Put the macro where the preset's old dice pool was.
@@ -182,9 +183,30 @@ function rollReport(id) {
     return lines.join('\n');
 }
 
+// Geometry has its own macro so a quiet encounter still receives position data.
+let geometryNew = false;
+let geometryLegacy = false;
+function registerGeometry() {
+    const c = ctx();
+    const name = 'castgeometry';
+    const description = 'Resolve prior-state live landmarks from the active cast and current chat.';
+    const handler = () => {
+        const cast = casts.get(settings().activeId);
+        return geometryContext(ctx().chat, ctx().name1 || 'the player', cast?.json.geometry);
+    };
+    if (c.macros?.register && !geometryNew) {
+        c.macros.register(name, { category: 'other', description, handler });
+        geometryNew = true;
+    }
+    if (!c.powerUserSettings?.experimental_macro_engine && !geometryLegacy) {
+        c.registerMacro(name, handler, description);
+        geometryLegacy = true;
+    }
+}
 function registerAll() {
     for (const id of casts.keys()) registerMacro(id);
     registerMacro('active');
+    registerGeometry();
 }
 
 async function fetchJson(url) {
