@@ -225,3 +225,34 @@ test('additive personality requests preserve random counts and deduplicate',()=>
         }
     }
 });
+
+
+test('six-level breed nature selects distinct species traits and preserves legacy labels',()=>{
+    const traits=['loyal','alert','curious','patient','social','independent'];
+    for(const pool of [traits,traits.slice(0,3)]){
+        for(const level of [1,2,3,4,5,6,'strong','moderate','faint','one strong trait','against type']){
+            const label=typeof level==='number'?level+'/6':level;
+            const cfg={format:'cast-generator/1',id:'nature-test',
+                generators:{breedNature:{type:'list',items:[label]}},
+                layout:[{repeat:1,item:'Student {i} | Default: anthro red wolf | Breed nature: {breedNature}'}],
+                rowResolution:{version:1,speciesTraits:{'red wolf':pool}}};
+            const c=compileCast(cfg);
+            for(let i=0;i<64;i++){
+                const out=c.render(seededRandom(i));
+                assert.equal(out,c.render(seededRandom(i)));
+                const got=out.match(/Breed nature: .*? \((.*)\)$/)?.[1];
+                assert.ok(got);
+                if(level===1)assert.equal(got,'no breed tendencies');
+                else if(typeof level==='number'||level==='one strong trait'){
+                    const expected=level===6?pool.length:level==='one strong trait'?1:Math.min(level-1,pool.length);
+                    const picked=got.split(', ');
+                    assert.equal(picked.length,expected);
+                    assert.equal(new Set(picked).size,expected);
+                    assert.ok(picked.every(p=>pool.includes(p)));
+                }else if(level==='against type'){
+                    assert.equal(got,'typical tendencies are not characteristic of this individual: '+pool.join(', '));
+                }else assert.equal(got,pool.join(', '));
+            }
+        }
+    }
+});
