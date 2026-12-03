@@ -496,6 +496,51 @@ function compileRequests(spec, defs, noteRefs) {
     };
 }
 
+function resolveCharacterFields(line, person, tier, config, rng) {
+    if (config?.version !== 1) return line;
+    const parts = line.split(' | ');
+    const find = label => parts.findIndex(p => p.startsWith(label + ': '));
+    const value = label => { const i = find(label); return i < 0 ? undefined : parts[i].slice(label.length + 2); };
+    const species = value('Default')?.replace(/^(?:anthro|feral)\s+/i, '').toLowerCase();
+    const natureIndex = find('Breed nature');
+    if (species && natureIndex >= 0 && config.speciesTraits) {
+        const base = Object.keys(config.speciesTraits).sort((a,b) => b.length-a.length).find(n => species === n.toLowerCase() || species.startsWith(n.toLowerCase() + ' hellhound') || species.startsWith(n.toLowerCase() + ' cosmic cat'));
+        const traits = base && config.speciesTraits[base];
+        const strength = value('Breed nature');
+        if (Array.isArray(traits) && traits.length) {
+            if (strength === 'one strong trait') parts[natureIndex] += ' (' + traits[Math.floor(rng() * traits.length)] + ')';
+            else if (strength === 'against type') parts[natureIndex] += ' (typical tendencies are not characteristic of this individual: ' + traits.join(', ') + ')';
+            else if (['strong','moderate','faint'].includes(strength)) parts[natureIndex] += ' (' + traits.join(', ') + ')';
+        }
+    }
+    if (!person || !config.academic) return parts.join(' | ');
+    const standingMarkers = (person.contains?.standingAge || []).filter(v => !/^age \d+$/i.test(v));
+    const rankMarkers = (person.contains?.facultyStandingAge || []).filter(v => !/^age \d+$/i.test(v));
+    // An unspecified student standing can depend on the existing scene or roommate relationship.
+    // Preserve conditional alternatives in that case. Explicit standing and rank use the correlated roll.
+    const label = tier === 'faculty' ? 'Rank & Age' : 'Standing & Age';
+    if (tier !== 'faculty' && !standingMarkers.length) return parts.join(' | ');
+    const raw = value(label);
+    const match = raw?.match(/^(.+), age (\d+)$/);
+    if (!match) return parts.join(' | ');
+    const [,standing,ageText] = match;
+    const age = Number(ageText);
+    const markers = tier === 'faculty' ? rankMarkers : standingMarkers;
+    if (markers.some(v => !raw.toLowerCase().includes(String(v).toLowerCase()))) return parts.join(' | ');
+    if (person.ageRange && (age < person.ageRange[0] || age > person.ageRange[1])) return parts.join(' | ');
+    const fieldLabel = tier === 'faculty' ? 'Field' : /doctoral/i.test(standing) ? 'Doctoral Field' : /master/i.test(standing) ? "Master's Field" : 'Undergrad Field';
+    const field = value(fieldLabel);
+    if (!field) return parts.join(' | ');
+    const alternatives = new Set(['Standing & Age','Roommate Standing & Age','Freshman Age','Sophomore Age','Junior Age','Senior Age','Masters Age','Doctoral Age','Staff Age','Undergrad Field',"Master's Field",'Doctoral Field','Staff Division','Rank & Age','Faculty Age','Field']);
+    const result = [];
+    for (const part of parts) {
+        const key = part.split(': ',1)[0];
+        if (key === label) result.push('Standing: ' + standing,'Age: ' + age,'Field: ' + field);
+        else if (!alternatives.has(key)) result.push(part);
+    }
+    return result.join(' | ');
+}
+
 export function compileCast(cast) {
     if (!cast || typeof cast !== 'object') throw new Error('Cast file is not an object');
     if (cast.format !== FORMAT) throw new Error(`Cast file format must be "${FORMAT}"`);
@@ -923,7 +968,7 @@ export function compileCast(cast) {
                     const tier = person.tier || requests.tierFromRoll(ctx);
                     ctx.person = person;
                     try {
-                        out.push(ctx.fill(requests.rows[tier], { i: n + 1, ordinal: ordinal(n + 1) }));
+                        out.push(resolveCharacterFields(ctx.fill(requests.rows[tier], { i: n + 1, ordinal: ordinal(n + 1) }), person, tier, cast.rowResolution, rng));
                     } finally {
                         ctx.person = null;
                     }
@@ -931,7 +976,10 @@ export function compileCast(cast) {
                 continue;
             }
             const parts = [];
-            for (let i = 1; i <= item.repeat; i++) parts.push(ctx.fill(item.item, { i, ordinal: ordinal(i) }));
+            for (let i = 1; i <= item.repeat; i++) {
+                const line = ctx.fill(item.item, { i, ordinal: ordinal(i) });
+                parts.push(resolveCharacterFields(line, null, null, cast.rowResolution, rng));
+            }
             out.push(ctx.fill(item.prefix || '') + parts.join(item.join ?? '\n') + ctx.fill(item.suffix || ''));
         }
         return out.join('\n');
