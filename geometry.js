@@ -1,3 +1,4 @@
+import { bodyModel, projectPose, pairGeometry, surfaceFit } from './postures.js';
 // Deterministic nonsexual spatial coordinates. No model calls or random draws.
 function inches(s) {
     const m = String(s).trim().match(/^(?:(\d+)\s*ft(?:\s*(\d+)\s*in)?|(\d+)\s*in)$/i);
@@ -39,7 +40,7 @@ export function alignment(y, target) {
 }
 
 export function augmentStandingRow(line, config) {
-    if (config?.version!==1 || !/^(?:Requested \d+ \(|Student \d+:|Faculty \d+:)/.test(line)) return line;
+    if (![1,2].includes(config?.version) || !/^(?:Requested \d+ \(|Student \d+:|Faculty \d+:)/.test(line)) return line;
     const m = line.match(/(?:^|\s\|\s)(Anthro|Feral):\s*([^|]*)/i);
     if (!m) return line;
     const record = standingRecord(m[2],m[1].toLowerCase());
@@ -47,6 +48,21 @@ export function augmentStandingRow(line, config) {
     const player=config.playerStanding;
     const comparison=player&&Number.isFinite(player.eyes)?'; standing player eyes: '+alignment(player.eyes,record):'';
     const crown=player&&Number.isFinite(player.crown)&&Number.isFinite(record.crown)?'; standing height difference NPC minus player='+ (record.crown-player.crown)+' in':'';
+    if(config.version===2){
+        const model=bodyModel(record,m[2]);
+        const standing=projectPose(model,{posture:'standing',support:0});
+        const choices=model.form==='anthro'?['seated','kneeling','crouched','bent','reclined','prone','side']:['haunches','crouched','prone','side','curled'];
+        const poses=choices.map(posture=>{
+            const p=projectPose(model,{posture,support:0});
+            return posture+' eyes='+ (p?.landmarks.eyes??'?')+', footprint='+ (p?.envelope?p.envelope.width+'x'+p.envelope.depth:'?');
+        });
+        return line+' | Standing geometry (in): '+formatPoints(standing.landmarks)+
+            '; width='+(model.width??'?')+'; trunk depth='+(model.depth??'?')+(model.depthEstimated?' (estimated)':'')+
+            (model.form==='feral'?'; body length='+(model.length??'?'):'')+
+            '; estimated landmarks: '+(model.estimated.join(', ')||'none')+
+            (Number.isFinite(player?.eyes)?'; standing player eyes: '+alignment(player.eyes,standing.landmarks):'')+crown+
+            ' | Posture estimates (in above own support; width x fore-aft extent; add support elevation): '+poses.join('; ');
+    }
     return line+' | Standing geometry (in): '+formatPoints(record)+comparison+crown;
 }
 
@@ -65,17 +81,17 @@ function parsePose(line) {
     if(!m)return null;
     const name=m[1].trim(), pose={};
     for(const part of m[2].split(';')){
-        const kv=part.trim().match(/^([a-z]+)=([a-z-]+|\?|\d+(?:\.\d+)?)$/i);
+        const kv=part.trim().match(/^([a-z]+)=(.+)$/i);
         if(!kv)continue;
         const [,key,value]=kv;
-        if(key==='posture')pose.posture=value;
-        else if(['support','crown','eyes','shoulders','chest','navel','knees','elbow','wrist'].includes(key)&&/^\d+(?:\.\d+)?$/.test(value))pose[key]=Number(value);
+        if(['posture','surface','room'].includes(key))pose[key]=value.trim();
+        else if(['support','crown','eyes','shoulders','chest','navel','knees','elbow','wrist','hip','x','y','heading','tilt','head'].includes(key)&&/^-?\d+(?:\.\d+)?$/.test(value))pose[key]=Number(value);
     }
     return {name,pose};
 }
 
 export function geometryContext(chat, playerName, config) {
-    if(config?.version!==1)return '';
+    if(![1,2].includes(config?.version))return '';
     const messages=(chat||[]).filter(m=>!m?.is_user&&!m?.is_system&&typeof m?.mes==='string');
     const state=messages.at(-1)?.mes.match(/<state>\s*([\s\S]*?)<\/state>\s*$/i)?.[1];
     if(!state)return '';
@@ -86,16 +102,63 @@ export function geometryContext(chat, playerName, config) {
         const form=body?.match(/^(anthro|feral)\b/i)?.[1]?.toLowerCase();
         if(name&&form){
             const r=standingRecord(body,form);
-            if(r)profiles.set(name,r);
+            if(r)profiles.set(name,config.version===2?bodyModel(r,body):r);
         }
     }
-    profiles.set(playerName,config.playerStanding||{});
+    profiles.set(playerName,config.version===2?bodyModel(config.playerStanding||{},'',config):config.playerStanding||{});
     const current=new Map();
     for(const line of state.split('\n')){
         const rec=parsePose(line);
         if(rec)current.set(rec.name,rec.pose);
     }
     if(!current.size)return '';
+    if(config.version===2){
+        const surfaces=new Map();
+        for(const line of state.split('\n')){
+            const m=line.match(/^Surface:\s*([^;]+);\s*(.*)$/);
+            if(!m)continue;
+            const surface={};
+            for(const kv of m[2].split(';')){
+                const pair=kv.trim().match(/^([a-z]+)=(.+)$/);
+                if(!pair)continue;
+                const [,k,v]=pair;
+                if(k==='room')surface.room=v.trim();
+                else if(['height','width','depth','x','y','clearance'].includes(k)&&/^-?\d+(?:\.\d+)?$/.test(v))surface[k]=Number(v);
+            }
+            surfaces.set(m[1].trim(),surface);
+        }
+        const resolved=[...current].map(([name,pose])=>{
+            const surface=surfaces.get(pose.surface);
+            const support=surface&&Number.isFinite(surface.height)?surface.height:pose.support;
+            const room=surface?.room||pose.room;
+            const effective={...pose,support,room};
+            return {name,pose:effective,surface,projected:projectPose(profiles.get(name),effective)};
+        });
+        const out=['[GEOMETRY: previous completed state, inches. Non-standing poses and unrecorded dimensions are model estimates, not exact anatomy. Valid until movement changes posture, support or location. Same-room coordinates only.]'];
+        for(const r of resolved){
+            const p=r.projected;
+            if(!p){out.push(r.name+': geometry unknown (missing body, posture or support)');continue;}
+            out.push(r.name+': '+r.pose.posture+'; surface='+ (r.pose.surface||'?')+'; support='+r.pose.support+'; '+formatPoints(p.landmarks)+
+                (p.approx?' (includes estimates)':'')+'; footprint width x depth='+(p.envelope?p.envelope.width+' x '+p.envelope.depth:'?')+
+                '; reach upper bound='+p.reachUpperBound+'; step estimate='+p.stepEstimate+
+                (r.surface?'; surface fit: '+surfaceFit(p,r.surface):'')+
+                (Number.isFinite(r.surface?.clearance)&&Number.isFinite(p.top)?'; vertical clearance remaining='+Math.round((r.surface.clearance+r.pose.support-p.top)*10)/10:''));
+        }
+        for(let i=0;i<resolved.length;i++)for(let j=i+1;j<resolved.length;j++){
+            const a=resolved[i],b=resolved[j];
+            if(!a.pose.room||a.pose.room!==b.pose.room||!a.projected||!b.projected)continue;
+            const pair=pairGeometry(a.projected,b.projected);
+            const lines=[];
+            if(Number.isFinite(pair.eyeDifference)){
+                lines.push('eye difference '+a.name+' minus '+b.name+'='+pair.eyeDifference+' in');
+                lines.push(a.name+' eyes: '+alignment(a.projected.landmarks.eyes,b.projected.landmarks));
+                lines.push(b.name+' eyes: '+alignment(b.projected.landmarks.eyes,a.projected.landmarks));
+            }
+            if(Number.isFinite(pair.envelopeGap))lines.push('horizontal envelope gap='+pair.envelopeGap+' in'+(pair.envelopesOverlap?' (overlap of bounding boxes, not proof of contact)':''));
+            if(lines.length)out.push(a.name+' / '+b.name+': '+lines.join('; '));
+        }
+        return out.join('\n');
+    }
     const resolved=[...current].map(([name,pose])=>({name,pose,points:liveRecord(pose,profiles.get(name))}));
     const out=['[GEOMETRY: previous completed state; inches above the same room floor. Applies only until an action changes posture/support/location. Unknown values are not estimates.]'];
     for(const r of resolved)out.push(r.name+': '+(r.pose.posture||'unknown')+'; support='+ (r.pose.support??'?')+'; '+(formatPoints(r.points)||'live landmarks unknown'));
