@@ -372,3 +372,58 @@ test('geometry: each individual repeated dice row receives its own static resolu
     delete cfg.geometry;
     assert.doesNotMatch(compileCast(cfg).render(seededRandom(1)),/Standing geometry/);
 });
+
+import {bodyModel,projectPose,pairGeometry,surfaceFit} from '../postures.js';
+
+test('v2 posture model: body proportions, elevation, pairwise and footprint consistency',()=>{
+    const anthro=bodyModel({form:'anthro',crown:74,eyes:69,shoulders:61,chest:53,navel:44,knees:21},'6 ft 2 in tall, 3 ft 9 in wide, arm 2 ft 6 in');
+    assert.equal(anthro.width,45);
+    assert.equal(anthro.arm,30);
+    assert.equal(anthro.depth,38.3);
+    assert.equal(anthro.depthEstimated,true);
+    const feral=bodyModel({form:'feral',shoulders:199,chest:149,elbow:100,wrist:50},'16 ft 7 in tall at the shoulder, 20 ft 8 in wide, 27 ft 5 in long, head 5 ft long');
+    assert.equal(feral.width,248);
+    assert.equal(feral.length,329);
+    assert.equal(feral.head,60);
+    assert.ok(feral.points.eyes>199);
+    for(const [model,poses] of [[anthro,['standing','seated','kneeling','crouched','bent','reclined','prone','side','curled']],[feral,['standing','haunches','seated','crouched','prone','side','curled','reclined']]]){
+        for(const posture of poses){
+            const p=projectPose(model,{posture,support:0,x:0,y:0,heading:0});
+            assert.ok(p,posture);
+            assert.ok(p.envelope.width>0&&p.envelope.depth>0);
+            for(let support=0;support<=72;support+=3){
+                const lifted=projectPose(model,{posture,support,x:0,y:0,heading:90});
+                for(const k of Object.keys(p.landmarks))assert.ok(Math.abs(lifted.landmarks[k]-p.landmarks[k]-support)<.11);
+                assert.deepEqual(lifted.envelope,p.envelope);
+                assert.ok(Math.abs((lifted.bounds.maxY-lifted.bounds.minY)-p.envelope.depth)<.11);
+            }
+        }
+        assert.equal(projectPose(model,{posture:'standing'}),null);
+        assert.equal(projectPose(model,{posture:'unknown',support:0}),null);
+    }
+    const stand=projectPose(anthro,{posture:'standing',support:0,x:0,y:0,heading:0});
+    const seat=projectPose(anthro,{posture:'seated',support:24,x:0,y:0,heading:0});
+    assert.equal(stand.landmarks.eyes,69);
+    assert.ok(seat.landmarks.eyes<69);
+    assert.ok(projectPose(feral,{posture:'haunches',support:0}).landmarks.eyes>projectPose(feral,{posture:'prone',support:0}).landmarks.eyes);
+    assert.ok(projectPose(anthro,{posture:'prone',support:0}).envelope.depth>stand.envelope.depth);
+    const other=projectPose(anthro,{posture:'standing',support:12,x:100,y:0,heading:0});
+    assert.deepEqual(pairGeometry(other,stand),{eyeDifference:12,envelopeGap:61.7,envelopesOverlap:false});
+    assert.equal(surfaceFit(stand,{width:100,depth:100,x:0,y:0}),'within envelope');
+    assert.equal(surfaceFit(stand,{width:10,depth:10,x:0,y:0}),'extends beyond envelope');
+});
+test('v2 geometry macro uses named surface elevations and compares all same-room pairs',()=>{
+    const cfg={version:2,playerStanding:{form:'anthro',crown:60,eyes:56,width:15,depth:9}};
+    const card='<npc>\nName: Example\nBody: anthro wolf; 6 ft 2 in tall, 3 ft 9 in wide; standing heights from floor: eyes 5 ft 9 in, shoulders 5 ft 1 in, chest 4 ft 5 in)\n</npc>';
+    const card2='<npc>\nName: Another\nBody: feral wolf; 10 ft tall at the shoulder, 8 ft wide, 15 ft long, head 3 ft long; standing heights from floor: shoulders/back 10 ft, chest 7 ft 6 in)\n</npc>';
+    const state='<state>\nSurface: couch; room=living; height=24; width=240; depth=360; x=0; y=0\nGeometry: Player; posture=standing; room=living; support=0; x=100; y=0; heading=0\nGeometry: Example; posture=seated; surface=couch; x=0; y=0; heading=0\nGeometry: Another; posture=haunches; room=living; support=0; x=200; y=0; heading=90\n</state>';
+    const out=geometryContext([{mes:card},{mes:card2},{mes:state}], 'Player',cfg);
+    assert.match(out,/Example: seated; surface=couch; support=24/);
+    assert.match(out,/Example \/ Another: eye difference/);
+    assert.match(out,/horizontal envelope gap=/);
+    const separated=geometryContext([{mes:card},{mes:card2},{mes:state.replace('posture=haunches; room=living','posture=haunches; room=other')}], 'Player',cfg);
+    assert.doesNotMatch(separated,/Example \/ Another:/);
+    const row=augmentStandingRow('Requested 1 (student): Name: Example | Anthro: 6 ft 2 in tall, 3 ft 9 in wide; standing heights from floor: eyes 5 ft 9 in)',cfg);
+    assert.match(row,/width=45/);
+    assert.match(row,/Posture estimates/);
+});
