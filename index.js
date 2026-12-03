@@ -59,7 +59,7 @@ function encounterPool(message) {
         if (m?.is_user || m?.is_system) continue;
         const raw = String(m?.mes || '');
         const state = raw.match(/<state>\s*([\s\S]*?)<\/state>\s*$/i);
-        const mode = state?.[1].match(/^Encounter pool:\s*(quiet|open)\s*$/im)?.[1]?.toLowerCase();
+        const mode = state?.[1].match(/^Encounter pool:[ \t]*(quiet|open)(?:[ \t]+\([^()\r\n]*\))?[ \t]*\r?$/im)?.[1]?.toLowerCase();
         if (!mode) return 'full';
         // Scene transitions, explicit requests for a new person or dice, and arrivals
         // are reasons to keep the full pool even if the preceding state was quiet.
