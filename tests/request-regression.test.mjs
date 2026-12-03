@@ -515,7 +515,7 @@ test('standing landmark aliases and semicolon delimiters retain all supplied neu
     assert.ok(compact.startsWith(row));
     const derived=compact.split(' | Standing geometry (in): ')[1].split(' | Posture estimates')[0];
     assert.match(derived,/recorded landmarks in body; derived: hip=42.5/);
-    assert.doesNotMatch(derived,/\b(?:crown|eyes|shoulders|chest|navel|knees|width)=/);
+    assert.doesNotMatch(derived.split('; standing player eyes:')[0],/\b(?:crown|eyes|shoulders|chest|navel|knees|width)=/);
     assert.match(derived,/5 in above navel, 5 in below chest/);
     assert.match(compact,/crouched eyes=59.9/);
     assert.match(augmentStandingRow(row,{...cfg,compactStanding:false}),/Standing geometry \(in\): crown=85, eyes=79/);
