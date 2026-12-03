@@ -1,4 +1,4 @@
-import { geometryContext } from './geometry.js';
+import { geometryContext, generationHistory } from './geometry.js';
 // Cast Generator for SillyTavern.
 // Each cast file becomes a macro, {{castdice-<id>}}, that rolls a fresh dice block every time
 // SillyTavern fills in the prompt. Put the macro where the preset's old dice pool was.
@@ -20,6 +20,12 @@ const lastSent = new Map();
 const lastAttempt = new Map();
 const promptStatus = new Map();
 let promptEventCount = 0;
+let generationType;
+function generationStarted(type, params, dryRun) {
+    if (!dryRun) generationType = type;
+    registerAll();
+}
+function generationFinished() { generationType = undefined; }
 
 const ctx = () => SillyTavern.getContext();
 
@@ -47,7 +53,7 @@ function lastPlayerMessage() {
 // full layouts for explicit requests. Read the latest completed assistant state,
 // not an older state hidden inside chat history.
 function encounterPool(message) {
-    const chat = ctx().chat || [];
+    const chat = generationHistory(ctx().chat, generationType);
     for (let i = chat.length - 1; i >= 0; i--) {
         const m = chat[i];
         if (m?.is_user || m?.is_system) continue;
@@ -192,7 +198,7 @@ function registerGeometry() {
     const description = 'Resolve prior-state live landmarks from the active cast and current chat.';
     const handler = () => {
         const cast = casts.get(settings().activeId);
-        return geometryContext(ctx().chat, ctx().name1 || 'the player', cast?.json.geometry);
+        return geometryContext(ctx().chat, ctx().name1 || 'the player', cast?.json.geometry, {type:generationType});
     };
     if (c.macros?.register && !geometryNew) {
         c.macros.register(name, { category: 'other', description, handler });
@@ -543,7 +549,10 @@ jQuery(async () => {
         drawList();
     }
     const { eventSource, eventTypes } = ctx();
-    eventSource.on(eventTypes.GENERATION_STARTED, registerAll);
+    eventSource.on(eventTypes.GENERATION_STARTED, generationStarted);
+    for (const event of [eventTypes.GENERATION_ENDED, eventTypes.GENERATION_STOPPED, eventTypes.CHAT_CHANGED]) {
+        if (event) eventSource.on(event, generationFinished);
+    }
     eventSource.on(eventTypes.CHAT_COMPLETION_PROMPT_READY, noteSent);
     jQuery(document).on('input', '#experimental_macro_engine', () => setTimeout(registerAll));
 });
