@@ -8,6 +8,9 @@ const PLACEHOLDER = /(?<!\{)\{([A-Za-z][\w-]*)\}(?!\})/g;
 const RESERVED = new Set(['i', 'ordinal', 'player']);
 const MAX_DEPTH = 8;
 
+// Recoverable request errors must not erase unrelated rows.
+class RequestMismatchError extends Error {}
+
 export function cryptoRandom() {
     const a = new Uint32Array(2);
     globalThis.crypto.getRandomValues(a);
@@ -597,8 +600,9 @@ export function compileCast(cast) {
                             return branch?.type === 'species' && Object.entries(branch.items || {}).some(([sp, fs]) =>
                                 (!names || names.has(sp)) && Object.keys(fs).some(f => !forms || forms.has(f)));
                         };
-                        const v = table.pickWhere(ctx.rng, eligible);
-                        if (v === undefined) throw new Error('No compatible requested species/form branch for ' + key);
+                        const has = want?.contains?.[key];
+                        const v = table.pickWhere(ctx.rng, tpl => eligible(tpl) && (!has || has.every(t => tpl.toLowerCase().includes(t))));
+                        if (v === undefined) throw new RequestMismatchError('No compatible requested species/form/size branch for ' + key);
                         return ctx.fill(v);
                     }
                     const extra = [...new Set(want?.add?.[key] || [])].filter(v => table.values.includes(v));
@@ -624,7 +628,7 @@ export function compileCast(cast) {
                         if (v !== undefined) return def.template ? ctx.fill(v) : v;
                         // MU: Never silently substitute a different explicitly requested supernatural roll.
                         if (key === 'cosmicCatTraits' || key === 'hellhoundTraits') {
-                            throw new Error('Incompatible supernatural request for ' + key + ': ' + has.join(', ') + '. No matching type/power tier; refusing a random substitute.');
+                            throw new RequestMismatchError('Incompatible supernatural request for ' + key + ': ' + has.join(', ') + '. No matching type/power tier; refusing a random substitute.');
                         }
                     }
                     const v = def.unique ? table.pickUnused(ctx.rng, ctx.used(def.unique, key)) : table.values[table.index(ctx.rng)];
@@ -754,7 +758,7 @@ export function compileCast(cast) {
                         const fits = ([form, sp]) => (!want.forms || want.forms.has(form)) && (!want.names || want.names.has(sp));
                         pick = table.pickWhere(ctx.rng, fits);
                         if (pick === undefined && cast.requests?.strictRowForms && (want.names || want.forms)) {
-                            throw new Error('No compatible species/form in requested generator ' + key);
+                            throw new RequestMismatchError('No compatible species/form in requested generator ' + key);
                         }
                         // Legacy casts retain the previous fallback.
                         if (pick === undefined && want.names) pick = table.pickWhere(ctx.rng, ([, sp]) => want.names.has(sp));
@@ -969,6 +973,9 @@ export function compileCast(cast) {
                     ctx.person = person;
                     try {
                         out.push(resolveCharacterFields(ctx.fill(requests.rows[tier], { i: n + 1, ordinal: ordinal(n + 1) }), person, tier, cast.rowResolution, rng));
+                    } catch (err) {
+                        if (!(err instanceof RequestMismatchError)) throw err;
+                        out.push(`Requested ${n + 1} (${tier}): [MISMATCH - ${err.message}]`);
                     } finally {
                         ctx.person = null;
                     }
