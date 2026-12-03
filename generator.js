@@ -502,6 +502,10 @@ export function compileCast(cast) {
                     if (has) {
                         const v = table.pickWhere(ctx.rng, x => has.every(t => x.toLowerCase().includes(t)));
                         if (v !== undefined) return def.template ? ctx.fill(v) : v;
+                        // MU: Never silently substitute a different explicitly requested supernatural roll.
+                        if (key === 'cosmicCatTraits' || key === 'hellhoundTraits') {
+                            throw new Error('Incompatible supernatural request for ' + key + ': ' + has.join(', ') + '. No matching type/power tier; refusing a random substitute.');
+                        }
                     }
                     const v = def.unique ? table.pickUnused(ctx.rng, ctx.used(def.unique, key)) : table.values[table.index(ctx.rng)];
                     return def.template ? ctx.fill(v) : v;
