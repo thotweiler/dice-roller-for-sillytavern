@@ -463,6 +463,33 @@ function compileRequests(spec, defs, noteRefs) {
                 }
                 merge(best, f.got);
             }
+            // "One of my roommates is here. He's an anthro canine, a freshman." describes the
+            // person just brought up rather than a second one: a sentence that opens on a
+            // pronoun and goes straight to what he is refines the previous request when one
+            // of the two hasn't named a species yet.
+            if (made.length === 1 && lastGroup.length) {
+                const p = made[0];
+                const lead = sentence.slice(0, p.at.start);
+                const what = '(?:(?:a|an|one|two|three|four|five|six|both|all)\\s+)?(?:(?!(?:with|to|for|beside|next|near|by|and|or|from|behind|of|at|on|in|into|onto|over|under|like|than|talking|looking|sitting|standing|lying|watching|holding|carrying|followed|joined)\\b)[\\w\'’-]+\\s+){0,4}$';
+                const he = new RegExp('^\\s*[*_(]*\\s*(?:he|she)(?:[\'’]s|\\s+(?:is|was|looks like|seems like))\\s+' + what, 'i');
+                const they = new RegExp('^\\s*[*_(]*\\s*(?:they)(?:[\'’]re|\\s+(?:are|were|look like|seem like))\\s+' + what, 'i');
+                const sameOne = (he.test(lead) && lastGroup.length === 1) ||
+                    (they.test(lead) && (p.count === lastGroup.length || (p.count === 1 && lastGroup.length > 1)));
+                const unnamed = !p.species.names || lastGroup.every(q => q.species.names === null);
+                if (sameOne && unnamed) {
+                    for (const q of lastGroup) {
+                        if (p.species.names) q.species.names = new Set(p.species.names);
+                        if (p.species.forms) q.species.forms = new Set([...(q.species.forms || []), ...p.species.forms]);
+                        if (p.tier) q.tier = p.tier;
+                        Object.assign(q.fix, p.fix);
+                        for (const [k, v] of Object.entries(p.contains)) (q.contains[k] ??= []).push(...v);
+                        for (const [k, v] of Object.entries(p.add)) (q.add[k] ??= []).push(...v);
+                        if (p.ageRange) q.ageRange = [...p.ageRange];
+                    }
+                    last = lastGroup[lastGroup.length - 1];
+                    continue;
+                }
+            }
             // Bare descriptors extend the preceding request, including a singular roommate.
             if (spec.groupClauses && made.length === 1 && lastGroup.length) {
                 const p = made[0];
