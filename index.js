@@ -6,7 +6,7 @@ import { compileCast, cryptoRandom } from './generator.js';
 
 const MODULE = 'castGenerator';
 const BASE = new URL('.', import.meta.url);
-const DEFAULTS = { enabled: true, disabled: [], imported: [], activeId: '', labels: [], hidden: [] };
+const DEFAULTS = { enabled: true, disabled: [], imported: [], activeId: '', labels: [], hidden: [], locks: {} };
 let busy = true;
 
 /** id -> { compiled, json, source: 'built-in' | 'imported', file?, path?, error? } */
@@ -25,6 +25,7 @@ let promptEventCount = 0;
 let generationType;
 function generationStarted(type, params, dryRun) {
     if (!dryRun) generationType = type;
+    applyLock();
     registerAll();
 }
 function generationFinished() { generationType = undefined; }
@@ -390,6 +391,7 @@ async function removeImported(id) {
     if (!item) return;
     s.imported = s.imported.filter(x => x.id !== id);
     s.labels = s.labels.filter(x => x.id !== id);
+    if (!builtins.has(id)) for (const [key, lock] of Object.entries(s.locks)) if (lock.cast === id) delete s.locks[key];
     if (!builtins.has(id)) {
         s.disabled = s.disabled.filter(x => x !== id);
         if (s.activeId === id) s.activeId = '';
@@ -428,6 +430,10 @@ const el = (tag, props = {}, ...kids) => {
     node.append(...kids);
     return node;
 };
+
+function lockedNames(id) {
+    return Object.values(settings().locks).filter(l => l.cast === id).map(l => l.name).sort((a, b) => a.localeCompare(b));
+}
 
 function drawList() {
     const list = document.getElementById('castgen_list');
@@ -505,6 +511,7 @@ function drawList() {
             el('div', { className: 'castgen-head' },
                 el('label', { className: 'checkbox_label' }, on, el('b', { textContent: name })),
                 el('small', { textContent: source })),
+            lockedNames(id).length ? el('div', { className: 'castgen-desc', textContent: 'Locked to: ' + lockedNames(id).join(', ') }) : '',
             cast.compiled.description ? el('div', { className: 'castgen-desc', textContent: cast.compiled.description }) : '',
             el('div', { className: 'castgen-buttons' }, ...buttons)));
     }
@@ -520,6 +527,69 @@ function drawList() {
     }
     for (const msg of errors) list.append(el('div', { className: 'castgen-error', textContent: msg }));
     drawStatus();
+    drawLock();
+}
+
+// Casts locked to characters, like SillyTavern's persona lock: opening a character or group
+// chat with a lock selects its cast; one without a lock keeps whatever is selected.
+// locks: { 'char:<avatar file>' | 'group:<id>': { cast: '<cast id>', name: '<display name>' } }
+function currentCharacter() {
+    const c = ctx();
+    if (c.groupId) {
+        const g = (c.groups || []).find(x => String(x.id) === String(c.groupId));
+        return g ? { key: 'group:' + g.id, name: g.name || 'this group' } : null;
+    }
+    const ch = c.characterId !== undefined && c.characterId !== null ? c.characters?.[c.characterId] : null;
+    return ch?.avatar ? { key: 'char:' + ch.avatar, name: ch.name || ch.avatar } : null;
+}
+
+function applyLock() {
+    const who = currentCharacter();
+    if (!who) return;
+    const s = settings();
+    const lock = s.locks[who.key];
+    if (!lock || !casts.has(lock.cast) || s.activeId === lock.cast) return;
+    s.activeId = lock.cast;
+    save();
+    drawList();
+    toastr.info(`${castName(lock.cast, casts.get(lock.cast))} selected for ${who.name}`, 'Cast Generator');
+}
+
+function drawLock() {
+    const box = document.getElementById('castgen_lock');
+    if (!box) return;
+    box.replaceChildren();
+    const s = settings();
+    const who = currentCharacter();
+    if (!who) {
+        box.append(el('small', { textContent: 'Open a character or group chat to lock a cast to it.' }));
+        return;
+    }
+    if (s.locks[who.key] && s.locks[who.key].name !== who.name) {
+        s.locks[who.key].name = who.name;
+        save();
+    }
+    const lock = s.locks[who.key];
+    const lockedHere = lock && lock.cast === s.activeId;
+    const label = lockedHere ? `Locked to ${who.name}` : `Lock to ${who.name}`;
+    const icon = lockedHere ? 'fa-lock' : 'fa-lock-open';
+    const title = lockedHere
+        ? `Opening ${who.name} selects this cast. Click to unlock.`
+        : lock && casts.has(lock.cast)
+            ? `${who.name} is locked to ${castName(lock.cast, casts.get(lock.cast))}. Click to lock it to the selected cast instead.`
+            : `Select this cast whenever ${who.name} is opened.`;
+    const b = el('div', { className: 'menu_button menu_button_icon' + (lockedHere ? ' castgen-locked' : ''), title }, el('i', { className: `fa-solid ${icon}` }), el('span', { textContent: label }));
+    b.addEventListener('click', () => {
+        if (busy || !casts.has(s.activeId)) return;
+        if (lockedHere) delete s.locks[who.key];
+        else s.locks[who.key] = { cast: s.activeId, name: who.name };
+        save();
+        drawList();
+    });
+    box.append(b);
+    if (lock && !lockedHere && casts.has(lock.cast)) {
+        box.append(el('small', { textContent: ` ${who.name} is locked to ${castName(lock.cast, casts.get(lock.cast))}.` }));
+    }
 }
 
 // One line under the dropdown saying whether the dice are reaching the prompt.
@@ -561,6 +631,7 @@ function drawPanel() {
       <div class="castgen-hint"><small>The selected cast rolls by itself for every reply, wherever <code>{{castdice-active}}</code> is in your preset. There is nothing to click.</small>
         <i class="castgen-copy fa-solid fa-copy" id="castgen_active_macro" role="button" tabindex="0" title="Copy {{castdice-active}} to paste into a preset"></i></div>
       <div class="castgen-status" id="castgen_status"></div>
+      <div class="castgen-lock" id="castgen_lock"></div>
       <div id="castgen_list"></div>
       <div class="castgen-buttons">
         <div class="menu_button menu_button_icon" id="castgen_import"><i class="fa-solid fa-file-import"></i><span>Import cast file</span></div>
@@ -625,6 +696,7 @@ jQuery(async () => {
         await loadAll();
     } finally {
         busy = false;
+        applyLock();
         drawList();
     }
     const { eventSource, eventTypes } = ctx();
@@ -633,5 +705,6 @@ jQuery(async () => {
         if (event) eventSource.on(event, generationFinished);
     }
     eventSource.on(eventTypes.CHAT_COMPLETION_PROMPT_READY, noteSent);
+    if (eventTypes.CHAT_CHANGED) eventSource.on(eventTypes.CHAT_CHANGED, () => { applyLock(); drawList(); });
     jQuery(document).on('input', '#experimental_macro_engine', () => setTimeout(registerAll));
 });
