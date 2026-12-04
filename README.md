@@ -130,7 +130,8 @@ It reads words, not meaning, so it can't tell a new bear from one already in the
 nobody uses just goes unused. A sentence that opens on "he's", "she's" or "they're" and goes
 straight to what someone is ("One of my roommates is already here. He's an anthro canine, a
 freshman.") describes the person just brought up, so it fills in that request instead of adding
-a second one. Species names and category words come from the species table and
+a second one. So does a bare descriptor sentence that trails on after a comma ("Anthro canine,
+freshman, age 21-24." or "a freshman between ages 21 and 24, totally naked and sweaty"). Species names and category words come from the species table and
 category lists. `forms`, `tiers`, `people`, `fields` and `self` (patterns for mentions to skip)
 can be added to.
 

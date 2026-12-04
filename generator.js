@@ -497,10 +497,10 @@ function compileRequests(spec, defs, noteRefs) {
                 const suffix = sentence.slice(p.at.end);
                 const bareSpecies = p.species.names?.size &&
                     /^\s*[*_(]*\s*(?:(?:a|an|one|two|three|four|five|six|a couple of|a pair of|[1-6])\s+)?(?:anthro(?:s|pomorphic)?|ferals?)?\s*$/i.test(prefix) &&
-                    /^[\s*_.!?,;:)]*$/.test(suffix);
+                    /^(?:\s*[,;:—–][\s\S]*)?[\s*_.!?,;:)]*$/.test(suffix);
                 const academicOnly = !p.species.names && !p.species.forms &&
                     /^\s*[*_(]*\s*(?:(?:a|an|both|all|each)\s+)?(?:freshm[ae]n|sophomores?|juniors?|seniors?)\b/i.test(sentence) &&
-                    /^\s*(?:between\s+(?:the\s+)?ages?\s+\d{2}\s+and\s+\d{2}|(?:ages?|aged)\s+\d{2}\s*(?:[-–—]|to)\s*\d{2}|(?:,\s*)?\d{2}\s*[-–—]\s*\d{2})?[\s*_.!?,;:)]*$/i.test(suffix);
+                    /^\s*(?:between\s+(?:the\s+)?ages?\s+\d{2}\s+and\s+\d{2}|(?:ages?|aged)\s+\d{2}\s*(?:[-–—]|to)\s*\d{2}|(?:,\s*)?\d{2}\s*[-–—]\s*\d{2})?(?:\s*[,;:—–][\s\S]*)?[\s*_.!?,;:)]*$/i.test(suffix);
                 if ((bareSpecies && lastGroup.every(q => q.species.names === null) && p.count === lastGroup.length) ||
                     (academicOnly && lastGroup.every(q => q.species.names?.size) && (lastGroup.length === 1 || /^\s*[*_(]*\s*(?:both|all|each)\b/i.test(sentence)))) {
                     for (const q of lastGroup) {
