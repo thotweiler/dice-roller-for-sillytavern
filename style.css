@@ -67,3 +67,15 @@
     font-size: 0.85em;
     white-space: pre;
 }
+
+.castgen-settings .castgen-lock {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin: 0 0 6px;
+}
+
+.castgen-settings .castgen-lock .castgen-locked {
+    outline: 1px solid var(--SmartThemeQuoteColor, currentColor);
+}

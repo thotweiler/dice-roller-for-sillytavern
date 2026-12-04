@@ -23,6 +23,7 @@ files and stays until you delete it.
 - **Active cast** selects a saved cast. The selection is remembered in SillyTavern settings.
 - `{{castdice-active}}` rolls the selected cast by itself every time SillyTavern builds a prompt. Put it in your preset once; switching casts, switching presets and restarting SillyTavern need nothing else. The copy icon beside it only copies the macro.
 - The status line under the dropdown says whether the dice went out with the last reply, whether that reply was a quiet scene that needed none, or whether the prompt had no dice from the selected cast (usually a preset without the macro, or with its prompt switched off).
+- **Lock to <character>** ties the selected cast to the character or group chat that's open, the way SillyTavern locks a persona to a character: opening that character again selects its cast by itself, and a character without a lock keeps whatever is selected. Click it again to unlock; locking a character to another cast replaces its old lock. A cast's card lists the characters locked to it, and deleting an imported cast drops its locks.
 - **Copy macro** copies the selected cast's own `{{castdice-<id>}}` macro, which rolls that cast whichever one is selected.
 - The checkbox by the cast's name turns that one cast off.
 - **Import cast file** saves a cast and selects it. If the ID is already taken, a numbered ID is assigned instead of overwriting the saved cast.
