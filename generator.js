@@ -470,7 +470,7 @@ function compileRequests(spec, defs, noteRefs) {
             if (made.length === 1 && lastGroup.length) {
                 const p = made[0];
                 const lead = sentence.slice(0, p.at.start);
-                const what = '(?:(?:a|an|one|two|three|four|five|six|both|all)\\s+)?(?:(?!(?:with|to|for|beside|next|near|by|and|or|from|behind|of|at|on|in|into|onto|over|under|like|than|talking|looking|sitting|standing|lying|watching|holding|carrying|followed|joined)\\b)[\\w\'’-]+\\s+){0,4}$';
+                const what = '(?:(?:a|an|one|two|three|four|five|six|both|all)\\s+)?(?:(?!(?:with|to|for|beside|next|near|by|and|or|from|behind|of|at|on|in|into|onto|over|under|like|than|talking|looking|sitting|standing|lying|watching|holding|carrying|followed|joined)\\b)[\\w\'’-]+,?\\s+){0,6}$';
                 const he = new RegExp('^\\s*[*_(]*\\s*(?:he|she)(?:[\'’]s|\\s+(?:is|was|looks like|seems like))\\s+' + what, 'i');
                 const they = new RegExp('^\\s*[*_(]*\\s*(?:they)(?:[\'’]re|\\s+(?:are|were|look like|seem like))\\s+' + what, 'i');
                 const sameOne = (he.test(lead) && lastGroup.length === 1) ||

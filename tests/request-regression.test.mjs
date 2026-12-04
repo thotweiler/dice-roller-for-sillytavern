@@ -461,6 +461,7 @@ test('a pronoun sentence describes the person just brought up instead of adding 
         "One of my roommates is already here. He's an anthro canine, a freshman between ages 21 and 24.",
         "One of my roommates is already here. He is a big anthro canine. He's a freshman aged 21 to 24.",
         "Someone is sitting on the couch. He's an anthro canine; a freshman between ages 21 and 24.",
+        "I walk inside, to see that one of my roommates is already here. He's a totally naked, very sweaty anthro canine; a freshman between ages 21 and 24.",
     ];
     for(const prompt of one){
         const parsed=compiled.read(prompt);
