@@ -486,6 +486,28 @@ test('a pronoun sentence describes the person just brought up instead of adding 
     assert.equal(compiled.read("A red wolf walks in. He's a hyena too, somehow.").length,2);
 });
 
+test('a descriptor that goes on after a comma still describes the person just brought up',()=>{
+    const one=[
+        "I walk inside, to see that one of my roommates is already here: an anthro canine; a freshman between ages 21 and 24, totally naked and very sweaty.",
+        "One roommate is already here. Anthro canine, freshman, age 21-24. Totally naked, very sweaty.",
+        "One of my roommates is here. An anthro canine, sweaty from the heat. A freshman aged 21 to 24, still catching his breath.",
+    ];
+    for(const prompt of one){
+        const parsed=compiled.read(prompt);
+        assert.equal(parsed.length,1,prompt);
+        assert.deepEqual([...parsed[0].species.forms],['anthro'],prompt);
+        assert.deepEqual(parsed[0].ageRange,[21,24],prompt);
+        for(const seed of seeds.slice(0,8)){
+            const rows=requested(roll(compiled,prompt,seed));
+            assert.equal(rows.length,1,prompt);
+            checkRow(rows[0],groups.canine,'anthro');
+            assert.equal(field(rows[0],'Standing'),'freshman',prompt);
+        }
+    }
+    assert.equal(compiled.read("A red wolf is here. An anthro fox walks in after him.").length,2);
+    assert.equal(compiled.read("A red wolf is here. A freshman walks in after him.").length,2);
+});
+
 test('replacement generation excludes discarded reply, but continuation preserves selected state',()=>{
     const config={version:2,playerStanding:{form:'anthro',crown:60,eyes:56,width:15,depth:9}};
     const card=name=>'<npc>\nName: '+name+'\nBody: anthro wolf; 6 ft 2 in tall, 3 ft 9 in wide; standing heights from floor: eyes 5 ft 9 in, shoulders 5 ft 1 in, chest 4 ft 5 in)\n</npc>';
