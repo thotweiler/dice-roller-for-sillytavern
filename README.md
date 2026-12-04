@@ -127,7 +127,10 @@ them. Everything else on the row is rolled as usual, so swiping rolls a differen
 doesn't recognize ("punk rocker") is left for the narrator to add from your message.
 
 It reads words, not meaning, so it can't tell a new bear from one already in the story; a row
-nobody uses just goes unused. Species names and category words come from the species table and
+nobody uses just goes unused. A sentence that opens on "he's", "she's" or "they're" and goes
+straight to what someone is ("One of my roommates is already here. He's an anthro canine, a
+freshman.") describes the person just brought up, so it fills in that request instead of adding
+a second one. Species names and category words come from the species table and
 category lists. `forms`, `tiers`, `people`, `fields` and `self` (patterns for mentions to skip)
 can be added to.
 

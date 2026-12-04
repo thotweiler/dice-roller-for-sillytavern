@@ -455,6 +455,37 @@ test('singular roommate and successive bare species/academic descriptors form on
     assert.equal(distinct.length,2);
 });
 
+test('a pronoun sentence describes the person just brought up instead of adding one',()=>{
+    const one=[
+        "I walk inside, to see that one of my roommates is already here. He's an anthro canine; a freshman between ages 21 and 24.",
+        "One of my roommates is already here. He's an anthro canine, a freshman between ages 21 and 24.",
+        "One of my roommates is already here. He is a big anthro canine. He's a freshman aged 21 to 24.",
+        "Someone is sitting on the couch. He's an anthro canine; a freshman between ages 21 and 24.",
+    ];
+    for(const prompt of one){
+        const parsed=compiled.read(prompt);
+        assert.equal(parsed.length,1,prompt);
+        assert.deepEqual([...parsed[0].species.forms],['anthro'],prompt);
+        assert.deepEqual(parsed[0].ageRange,[21,24],prompt);
+        for(const seed of seeds.slice(0,8)){
+            const rows=requested(roll(compiled,prompt,seed));
+            assert.equal(rows.length,1,prompt);
+            checkRow(rows[0],groups.canine,'anthro');
+            assert.equal(field(rows[0],'Standing'),'freshman',prompt);
+        }
+    }
+    const named=compiled.read("A red wolf walks in. He's an anthro.");
+    assert.equal(named.length,1);
+    assert.deepEqual([...named[0].species.names],['red wolf']);
+    assert.deepEqual([...named[0].species.forms],['anthro']);
+    const both=compiled.read("Two of my roommates are here. They're anthro foxes.");
+    assert.equal(both.length,2);
+    both.forEach(p=>assert.deepEqual([...p.species.forms],['anthro']));
+    assert.equal(compiled.read("My roommate is here. He's talking to a hyena.").length,2);
+    assert.equal(compiled.read("A red wolf walks in. He's with a hyena.").length,2);
+    assert.equal(compiled.read("A red wolf walks in. He's a hyena too, somehow.").length,2);
+});
+
 test('replacement generation excludes discarded reply, but continuation preserves selected state',()=>{
     const config={version:2,playerStanding:{form:'anthro',crown:60,eyes:56,width:15,depth:9}};
     const card=name=>'<npc>\nName: '+name+'\nBody: anthro wolf; 6 ft 2 in tall, 3 ft 9 in wide; standing heights from floor: eyes 5 ft 9 in, shoulders 5 ft 1 in, chest 4 ft 5 in)\n</npc>';
