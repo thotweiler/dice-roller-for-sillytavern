@@ -509,6 +509,38 @@ test('a descriptor that goes on after a comma still describes the person just br
     assert.equal(compiled.read("A red wolf is here. A freshman walks in after him.").length,2);
 });
 
+test('naming the same person again describes him instead of adding a second one',()=>{
+    const one=[
+        "*I lost a bet to a feral red wolf, and now I'm tied across his back.* *The wolf is a freshman aged 22.*",
+        "*I lost a bet to a feral red wolf.* *He's a red wolf freshman aged 22.*",
+        "*The feral red wolf who won the bet ties me up. The red wolf is a freshman aged 22.*",
+        "*A feral red wolf won the bet, and the big sweaty wolf is a freshman aged 22.*",
+        "A feral red wolf won the bet. That wolf is a freshman aged 22.",
+    ];
+    for(const prompt of one){
+        const parsed=compiled.read(prompt);
+        assert.equal(parsed.length,1,prompt);
+        assert.deepEqual([...parsed[0].species.names],['red wolf'],prompt);
+        assert.deepEqual([...parsed[0].species.forms],['feral'],prompt);
+        assert.equal(parsed[0].tier,'student',prompt);
+        for(const seed of seeds.slice(0,8)){
+            const rows=requested(roll(compiled,prompt,seed));
+            assert.equal(rows.length,1,prompt);
+            checkRow(rows[0],['red wolf'],'feral');
+            assert.equal(field(rows[0],'Standing'),'freshman',prompt);
+            assert.equal(field(rows[0],'Age'),'22',prompt);
+        }
+    }
+    const group=compiled.read('Two anthro wolves are here. The wolves are freshmen.');
+    assert.equal(group.length,2);
+    group.forEach(p=>{assert.deepEqual([...p.species.forms],['anthro']);assert.ok(p.contains.standingAge.includes('freshman'))});
+    assert.equal(compiled.read('A red wolf is here. The other wolf is a freshman.').length,2);
+    assert.equal(compiled.read('A feral red wolf is here. The anthro wolf is a freshman.').length,2);
+    assert.equal(compiled.read('A hyena is here. The wolf is a freshman.').length,2);
+    assert.equal(compiled.read('I lost the bet to a feral wolf.').length,1);
+    assert.equal(compiled.read('A red wolf walks in. He\'s a hyena too, somehow.').length,2);
+});
+
 test('replacement generation excludes discarded reply, but continuation preserves selected state',()=>{
     const config={version:2,playerStanding:{form:'anthro',crown:60,eyes:56,width:15,depth:9}};
     const card=name=>'<npc>\nName: '+name+'\nBody: anthro wolf; 6 ft 2 in tall, 3 ft 9 in wide; standing heights from floor: eyes 5 ft 9 in, shoulders 5 ft 1 in, chest 4 ft 5 in)\n</npc>';

@@ -147,7 +147,13 @@ nobody uses just goes unused. A sentence that opens on "he's", "she's" or "they'
 straight to what someone is ("One of my roommates is already here. He's an anthro canine, a
 freshman.") describes the person just brought up, so it fills in that request instead of adding
 a second one. So does a bare descriptor sentence that trails on after a comma ("Anthro canine,
-freshman, age 21-24." or "a freshman between ages 21 and 24, totally naked and sweaty"). Species names and category words come from the species table and
+freshman, age 21-24." or "a freshman between ages 21 and 24, totally naked and sweaty"). Naming
+someone again does too: a definite mention ("the horse", "that feral", "the big sweaty wolf") or a
+"he's a …" sentence whose species and form fit someone the same message already asked for
+("I lost a bet to a feral Shire horse.* *The horse is a junior majoring in Spellcraft.") describes
+him, and a plural one ("the wolves") describes the group just brought up. A species or form that
+doesn't fit, or "the other wolf", is someone new. A sentence ends at its punctuation even when
+closing asterisks or quotes follow it. Species names and category words come from the species table and
 category lists. `forms`, `tiers`, `people`, `fields` and `self` (patterns for mentions to skip)
 can be added to.
 

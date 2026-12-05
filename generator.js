@@ -271,10 +271,15 @@ function compileRequests(spec, defs, noteRefs) {
 
     // word -> species names it means
     const speciesWords = new Map();
+    // which of those words are plurals ("wolves", "horses"), so "the wolves" can mean everyone just brought up
+    const baseWords = new Set(), pluralWords = new Set();
     const addSpecies = (word, names) => {
-        for (const v of variants(word.toLowerCase())) {
+        const lower = word.toLowerCase();
+        baseWords.add(lower);
+        for (const v of variants(lower)) {
             if (!speciesWords.has(v)) speciesWords.set(v, new Set());
             names.forEach(n => speciesWords.get(v).add(n));
+            if (v !== lower) pluralWords.add(v);
         }
     };
     const speciesNames = Object.keys(speciesDef.items);
@@ -283,6 +288,7 @@ function compileRequests(spec, defs, noteRefs) {
         const names = [].concat(keys).flatMap(itemsOf).filter(n => n in speciesDef.items);
         addSpecies(word, names);
     }
+    baseWords.forEach(w => pluralWords.delete(w));
     const byLength = [...speciesWords.keys()].sort((a, b) => b.length - a.length);
     const speciesRe = new RegExp(`(?<![\\w'’-])(${byLength.map(escapeRe).join('|')})(?![\\w'’-])`, 'gi');
 
@@ -365,6 +371,24 @@ function compileRequests(spec, defs, noteRefs) {
         }
     }
 
+    // Whether a later description can be the same person as one already asked for, and folding it in.
+    const overlap = (a, b) => !a || !b || [...a].some(x => b.has(x));
+    const fits = (q, p) => (!p.tier || !q.tier || p.tier === q.tier) &&
+        overlap(q.species.names, p.species.names) && overlap(q.species.forms, p.species.forms) &&
+        Object.entries(p.fix).every(([k, v]) => q.fix[k] === undefined || q.fix[k] === v);
+    const fold = (q, p) => {
+        if (p.species.names) q.species.names = q.species.names ? new Set([...q.species.names].filter(n => p.species.names.has(n))) : new Set(p.species.names);
+        if (p.species.forms) q.species.forms = q.species.forms ? new Set([...q.species.forms].filter(f => p.species.forms.has(f))) : new Set(p.species.forms);
+        if (p.tier) q.tier ??= p.tier;
+        Object.assign(q.fix, p.fix);
+        for (const [k, v] of Object.entries(p.contains)) (q.contains[k] ??= []).push(...v);
+        for (const [k, v] of Object.entries(p.add)) (q.add[k] ??= []).push(...v);
+        if (p.ageRange) q.ageRange = [...p.ageRange];
+    };
+    // "the horse", "that feral", "the big sweaty Shire horse": a definite mention, with nothing between
+    // the article and the species or form but describing words.
+    const definite = /\b(?:the|that|this|these|those)\s+(?:(?!(?:a|an|and|or|but|to|of|for|with|from|by|at|on|in|into|onto|over|under|behind|beside|near|like|than|is|was|are|were|other|another|second|third|fourth|fifth|sixth|next|new|different|last)\b)[\w'’-]+,?\s+){0,4}$/i;
+
     const merge = (person, got) => {
         if (got.ageRange) person.ageRange = [...got.ageRange];
         if (got.form) (person.species.forms ??= new Set()).add(got.form);
@@ -378,7 +402,7 @@ function compileRequests(spec, defs, noteRefs) {
         const people = [];
         let last = null;
         let lastGroup = [];
-        for (const sentence of String(message).replace(/<(scene-task|player-pose)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '\n').split(/(?<=[.!?;])\s+|\n+/)) {
+        for (const sentence of String(message).replace(/<(scene-task|player-pose)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '\n').split(/(?<=[.!?;][*_)"”’']*)\s+|\n+/)) {
             if (!sentence.trim()) continue;
             // who this sentence brings up
             let anchors = [];
@@ -463,6 +487,30 @@ function compileRequests(spec, defs, noteRefs) {
                 }
                 merge(best, f.got);
             }
+            // "A feral Shire horse won the bet. The horse is a junior majoring in Spellcraft." names
+            // him again rather than bringing in a second horse: a definite mention of a species or a
+            // form that fits someone already asked for in this message describes him. A plural one
+            // ("the wolves") describes the group just brought up. "The other wolf" is someone new.
+            // Someone named earlier in the same sentence counts too: "a feral horse won, and the horse…".
+            for (let i = 0; i < made.length; i++) {
+                const p = made[i];
+                if (!definite.test(sentence.slice(0, p.at.start))) continue;
+                let targets = null;
+                if ((p.at.word && pluralWords.has(p.at.word)) || p.count > 1) {
+                    if (lastGroup.length > 1 && lastGroup.every(q => fits(q, p))) targets = lastGroup;
+                } else {
+                    const q = made.slice(0, i).reverse().find(q => fits(q, p)) || [...people].reverse().find(q => fits(q, p));
+                    if (q) targets = [q];
+                }
+                if (!targets) continue;
+                for (const q of targets) fold(q, p);
+                made.splice(i--, 1);
+                if (targets.every(q => people.includes(q))) {
+                    last = targets[targets.length - 1];
+                    lastGroup = targets;
+                }
+            }
+            if (!made.length) continue;
             // "One of my roommates is here. He's an anthro canine, a freshman." describes the
             // person just brought up rather than a second one: a sentence that opens on a
             // pronoun and goes straight to what he is refines the previous request when one
@@ -476,6 +524,12 @@ function compileRequests(spec, defs, noteRefs) {
                 const sameOne = (he.test(lead) && lastGroup.length === 1) ||
                     (they.test(lead) && (p.count === lastGroup.length || (p.count === 1 && lastGroup.length > 1)));
                 const unnamed = !p.species.names || lastGroup.every(q => q.species.names === null);
+                // "A feral Shire horse won the bet. He's a Shire horse junior." is still him.
+                if (sameOne && !unnamed && lastGroup.every(q => fits(q, p))) {
+                    for (const q of lastGroup) fold(q, p);
+                    last = lastGroup[lastGroup.length - 1];
+                    continue;
+                }
                 if (sameOne && unnamed) {
                     for (const q of lastGroup) {
                         if (p.species.names) q.species.names = new Set(p.species.names);
