@@ -118,6 +118,22 @@ extend them past the built-in top rungs. A `fits` part can also name a ladder of
 body part can get several comparisons (a hand that covers his head, and what one hand closes
 around), each on its own rungs.
 
+### Rolling once per row, and switching on it
+
+A generator with `"once": "line"` is rolled once per row: every place the same row refers to it
+gets the same value, so other generators can depend on it. A `switch` generator picks a template
+by what another generator rolled, trying `cases` (`[pattern, template]` pairs, patterns matched
+case-insensitively) in order and falling back to `default`:
+
+```json
+"standingAge": {"type": "list", "once": "line", "items": ["freshman, age 21", "5th-year doctoral student, age 31"]},
+"feralWeight": {"type": "switch", "on": "standingAge",
+  "cases": [["^(?:5th|6th)-year doctoral", "{gradFeralWeight}"]], "default": "{undergradFeralWeight}"}
+```
+
+A body rolled from `feralWeight` then always fits the standing the same row shows. Requests still
+steer the `once` generator, since the first roll in a row is made with the request applied.
+
 ## People your message asks for
 
 Every time a reply is generated, the extension reads your latest message first. A cast with a

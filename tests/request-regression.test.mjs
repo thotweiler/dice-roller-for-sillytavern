@@ -679,3 +679,24 @@ test('a nature can be rolled as a trait count or as one very strong trait',()=>{
     assert.match(both,/Hellhound nature: 3 traits \((?:[\w ()]+, ){2}[\w ()]+\); Breed displacement: unchanged \(base breed coexists in full\)\./);
     assert.equal(kws(both).length,2);
 });
+
+test('a generator rolled once per row can steer a switch, so a body follows the standing',()=>{
+    const c=compileCast({format:'cast-generator/1',id:'grad',name:'Grad',
+        generators:{
+            standingAge:{type:'list',once:'line',items:['freshman, age 21','4th-year doctoral student, age 30','6th-year doctoral student, age 33']},
+            ugWeight:list(['1,000']), g4Weight:list(['4,000']), g56Weight:list(['9,000']),
+            weight:{type:'switch',on:'standingAge',cases:[['^4th-year doctoral','{g4Weight}'],['^(?:5th|6th)-year doctoral','{g56Weight}']],default:'{ugWeight}'},
+        },
+        layout:[{repeat:40,item:'Student {i}: {weight} lb | Standing & Age: {standingAge}'}]});
+    const out=c.render(seededRandom('w'),{},{message:''});
+    const rows=out.split('\n');
+    assert.equal(rows.length,40);
+    for (const r of rows) {
+        const w=r.match(/: ([\d,]+) lb/)[1];
+        if (/freshman/.test(r)) assert.equal(w,'1,000');
+        if (/4th-year/.test(r)) assert.equal(w,'4,000');
+        if (/6th-year/.test(r)) assert.equal(w,'9,000');
+    }
+    assert.ok(new Set(rows.map(r=>r.match(/Standing & Age: ([^,]+)/)[1])).size>1, 'each row rolls its own standing');
+    assert.throws(()=>compileCast({format:'cast-generator/1',id:'bad',generators:{a:list(['x']),s:{type:'switch',on:'nope',cases:[],default:''}},layout:['{s}']}),/on must name a generator/);
+});
