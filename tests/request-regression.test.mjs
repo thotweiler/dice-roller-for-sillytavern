@@ -541,6 +541,17 @@ test('naming the same person again describes him instead of adding a second one'
     assert.equal(compiled.read('A red wolf walks in. He\'s a hyena too, somehow.').length,2);
 });
 
+test('a mention that says nothing about the person asks for no row',()=>{
+    assert.equal(compiled.read('Someone notices my kink list as he walks in.').length,0);
+    assert.equal(compiled.read('Out of character notes: the newcomer needs a character card.').length,0);
+    const one=compiled.read("*The new arrival is an anthro canine freshman aged 22.*\n\n*Someone notices my kink list as he walks in.*\n\nOut of character notes: newcomer needs a character card.");
+    assert.equal(one.length,1);
+    assert.deepEqual([...one[0].species.forms],['anthro']);
+    assert.equal(one[0].tier,'student');
+    assert.equal(compiled.read("Someone is sitting on the couch. He's an anthro canine.").length,1);
+    assert.equal(compiled.read('A stranger walks in, a freshman.').length,1);
+});
+
 test('replacement generation excludes discarded reply, but continuation preserves selected state',()=>{
     const config={version:2,playerStanding:{form:'anthro',crown:60,eyes:56,width:15,depth:9}};
     const card=name=>'<npc>\nName: '+name+'\nBody: anthro wolf; 6 ft 2 in tall, 3 ft 9 in wide; standing heights from floor: eyes 5 ft 9 in, shoulders 5 ft 1 in, chest 4 ft 5 in)\n</npc>';

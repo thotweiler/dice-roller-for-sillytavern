@@ -152,7 +152,9 @@ someone again does too: a definite mention ("the horse", "that feral", "the big 
 "he's a …" sentence whose species and form fit someone the same message already asked for
 ("I lost a bet to a feral Shire horse.* *The horse is a junior majoring in Spellcraft.") describes
 him, and a plural one ("the wolves") describes the group just brought up. A species or form that
-doesn't fit, or "the other wolf", is someone new. A sentence ends at its punctuation even when
+doesn't fit, or "the other wolf", is someone new. A mention that says nothing about the person ("Someone
+notices…", "the newcomer needs a card") asks for no row of its own, since a row with every roll
+left open is what the ordinary rows are for. A sentence ends at its punctuation even when
 closing asterisks or quotes follow it. Species names and category words come from the species table and
 category lists. `forms`, `tiers`, `people`, `fields` and `self` (patterns for mentions to skip)
 can be added to.
