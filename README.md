@@ -88,7 +88,9 @@ Generator types:
   `depth`, plus "all of him lengthwise" when its `length` is longer than he is), `mouth`, `hole`,
   `cover` (hands, footpaws, balls), `cock` (its `length` and `thickness`), or `gas`, `liquid`
   and `solid` for what comes out, sized by `per`: the liters a 155 lb body puts out at once,
-  scaled by the body's weight. Sizes are fractions of the body's height or width.
+  scaled by the body's weight. Sizes are fractions of the body's height, width or length; give
+  more than one to add them together (`{"height": 0.36, "width": 0.15}`), for something like how
+  much of the player a sitter covers, which grows with both.
 
 `"unique": "line"` keeps a list from repeating within one line (1st, 2nd and 3rd differ) and
 `"unique": "render"` keeps it from repeating anywhere in the block (names). When a list is shorter

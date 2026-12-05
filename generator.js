@@ -1024,9 +1024,12 @@ export function compileCast(cast) {
                         const measure = name => {
                             const spec = f[name];
                             if (spec === undefined) return null;
-                            const [[of, frac]] = Object.entries(spec);
-                            if (!['height', 'width', 'length'].includes(of) || !(frac > 0)) fail(at, `${name} must be like {"width": 0.25}`);
-                            return dims => dims[of] * frac;
+                            // One measure or several added together: {"width": 0.25} or {"height": 0.36, "width": 0.15}.
+                            const terms = Object.entries(spec);
+                            if (!terms.length || terms.some(([of, frac]) => !['height', 'width', 'length'].includes(of) || !(frac > 0))) {
+                                fail(at, `${name} must be like {"width": 0.25} or {"height": 0.36, "width": 0.15}`);
+                            }
+                            return dims => terms.reduce((sum, [of, frac]) => sum + dims[of] * frac, 0);
                         };
                         const need = name => measure(name) || fail(at, `needs ${name}`);
                         const ladder = name => ladders[name] || fail(at, `there is no ladder called "${name}"`);

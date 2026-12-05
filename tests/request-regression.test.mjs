@@ -702,6 +702,23 @@ test('a fits part can use a ladder named by the cast',()=>{
     assert.match(out,/hands cover his head, one hand closes around his upper arm$/);
 });
 
+test('a fits size can add several measures together',()=>{
+    const cfg=fixture();
+    cfg.player={height:5,weight:100};
+    cfg.ladders={sit:[[0.5,'covers him to the waist'],[1,'covers him to the knees'],[1000000,'covers all of him']]};
+    cfg.generators.sized={type:'list',items:['4,000 lb, 6 ft 10 in tall, 4 ft 4 in wide, hand 10 in long']};
+    cfg.generators.bodyShape={type:'body',fits:{label:'next to {player}',parts:[{part:'sitting on his face',takes:'cover',ladder:'sit',size:{height:0.36,width:0.15}}]}};
+    cfg.generators.body={type:'body',like:'bodyShape',source:'sized'};
+    cfg.layout.push('Body: {body}');
+    const out=compileCast(cfg).render(seededRandom('sum'),{player:'Player'},{message:''});
+    // 6.83 ft x 0.36 + 4.33 ft x 0.15 = 3.11 ft, against 5 ft: between the waist and the knees
+    assert.match(out,/sitting on his face covers him to the knees/);
+    const bad=fixture();
+    bad.generators.bodyShape={type:'body',fits:{parts:[{part:'x',takes:'cover',size:{height:0.3,girth:0.1}}]}};
+    bad.generators.body={type:'body',like:'bodyShape',source:'name'};
+    assert.throws(()=>compileCast(bad),/must be like/);
+});
+
 test('a nature can be rolled as a trait count or as one very strong trait',()=>{
     const base=['steady','loyal','watchful','stubborn','warm'];
     const alignment=['bright','proud','fickle','gracious','cruel'];
