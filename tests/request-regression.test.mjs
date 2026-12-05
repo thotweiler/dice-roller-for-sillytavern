@@ -658,3 +658,24 @@ test('a fits part can use a ladder named by the cast',()=>{
     const out=c.render(seededRandom('g'),{player:'Pat'},{message:''});
     assert.match(out,/hands cover his head, one hand closes around his upper arm$/);
 });
+
+test('a nature can be rolled as a trait count or as one very strong trait',()=>{
+    const base=['steady','loyal','watchful','stubborn','warm'];
+    const alignment=['bright','proud','fickle','gracious','cruel'];
+    const make=(nature,superNature)=>compileCast({format:'cast-generator/1',id:'counts',name:'Counts',
+        generators:{species:species({'gray wolf':{anthro:1}}),nature:list([nature])},
+        rowResolution:{version:1,speciesTraits:{'gray wolf':base},supernaturalTraits:{Seelie:alignment}},
+        layout:['Dice',{repeat:1,item:'Student {i}: Name: X | Default: {species} | Breed nature: {nature}'+(superNature?' | Hellhound: [Seelie; Hellhound nature: '+superNature+'; Breed displacement: unchanged.]':'')}]});
+    const kws=out=>out.match(/Breed nature: [^(|]+\(([^)]*)\)/)[1].split(', ');
+    for (const n of [1,2,3,4]) {
+        const out=make(n+(n===1?' trait':' traits')).render(seededRandom('c'+n),{},{message:''});
+        assert.equal(kws(out).length,n);
+        assert.ok(kws(out).every(k=>base.includes(k)));
+    }
+    assert.deepEqual(kws(make('all 5 traits').render(seededRandom('a'),{},{message:''})),base);
+    const strong=make('1 very strong trait').render(seededRandom('s'),{},{message:''});
+    assert.match(strong,/Breed nature: 1 very strong trait \(\w+\)/);
+    const both=make('2 traits','3 traits').render(seededRandom('h'),{},{message:''});
+    assert.match(both,/Hellhound nature: 3 traits \((?:[\w ()]+, ){2}[\w ()]+\); Breed displacement: unchanged \(base breed coexists in full\)\./);
+    assert.equal(kws(both).length,2);
+});
