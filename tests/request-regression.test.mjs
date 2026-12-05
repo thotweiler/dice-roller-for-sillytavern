@@ -169,8 +169,8 @@ if(process.env.CAST_FILE){
         assert.deepEqual(keys(g.voicePitch).sort(),keys(cast.generators.voicePitch).sort());
         assert.deepEqual(keys(g.voiceTexture).sort(),keys(cast.generators.voiceTexture).sort());
         assert.equal(g.voiceVolume,undefined);
-        for(const name of ['kitsune','nine-tailed fox','dire wolf','Garurumon'])assert.ok(!Object.keys(rawSpecies).some(s=>s.toLowerCase()===name.toLowerCase()));
-        const canines=namesFor('canine');assert.ok(canines.includes('red wolf'));assert.ok(!canines.includes('red fox'));
+        for(const name of ['kitsune','nine-tailed fox','dire wolf','Garurumon','maned wolf','red wolf'])assert.ok(!Object.keys(rawSpecies).some(s=>s.toLowerCase()===name.toLowerCase()));
+        const canines=namesFor('canine');assert.ok(canines.includes('gray wolf'));assert.ok(!canines.includes('red fox'));
         for(const name of ['Lucario','Arcanine','Renamon','Kyubimon','sergal'])assert.ok(namesFor('magical beast').includes(name),'Missing magical species '+name);
     });
     test('exported cast: every literal category and form parses correctly',()=>{
