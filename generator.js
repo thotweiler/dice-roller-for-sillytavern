@@ -561,6 +561,23 @@ function compileRequests(spec, defs, noteRefs) {
     };
 }
 
+// Reads a rolled nature strength. Two scales are understood. The older one is "N/6 — label": 1/6 has no
+// tendencies, each step above it adds one keyword, and 6/6 has all of them. The trait-count scale says how many
+// keywords he has: "1 trait" up to "all 5 traits", or "1 very strong trait". lvl puts both on the older scale
+// so displacement and rank-up comparisons work the same for either.
+function natureStrength(text) {
+    const s = String(text ?? '').trim();
+    const old = s.match(/^([1-6])\/6\b/);
+    if (old) {
+        const lvl = Number(old[1]);
+        return { lvl, count: lvl === 1 ? 0 : lvl === 6 ? Infinity : lvl - 1 };
+    }
+    const m = s.match(/^(all\s+)?(\d+)\s+(very\s+strong\s+)?traits?\b/i);
+    if (!m) return null;
+    const count = Number(m[2]);
+    return { lvl: Math.min(6, count + 1), count: m[1] ? Infinity : count, strong: Boolean(m[3]) };
+}
+
 function resolveCharacterFields(line, person, tier, config, rng) {
     if (config?.version !== 1) return line;
     const parts = line.split(' | ');
@@ -589,10 +606,10 @@ function resolveCharacterFields(line, person, tier, config, rng) {
         const strength = value('Breed nature');
         baseStrength = strength;
         if (Array.isArray(traits) && traits.length) {
-            const lvl = strength?.match(/^([1-6])\/6\b/)?.[1];
-            if (lvl) {
-                baseLvl = Number(lvl);
-                baseKws = baseLvl === 1 ? [] : baseLvl === 6 ? [...traits] : pickFrom(traits, baseLvl - 1);
+            const ns = natureStrength(strength);
+            if (ns) {
+                baseLvl = ns.lvl;
+                baseKws = ns.count === 0 ? [] : ns.count >= traits.length ? [...traits] : pickFrom(traits, ns.count);
             } else if (strength === 'one strong trait') parts[natureIndex] += ' (' + traits[Math.floor(rng() * traits.length)] + ')';
             else if (strength === 'against type') parts[natureIndex] += ' (typical tendencies are not characteristic of this individual: ' + traits.join(', ') + ')';
             else if (['strong','moderate','faint'].includes(strength)) parts[natureIndex] += ' (' + traits.join(', ') + ')';
@@ -605,12 +622,13 @@ function resolveCharacterFields(line, person, tier, config, rng) {
         const payload = superPart.slice(superPart.indexOf(': ') + 2);
         const superKey = Object.keys(config.supernaturalTraits).sort((a,b) => b.length-a.length).find(k => payload.toLowerCase().includes(k.toLowerCase()));
         const superTraits = superKey && config.supernaturalTraits[superKey];
-        const markerRe = new RegExp('(' + superFields.map(f => escapeRe(f.split(' ')[0])).join('|') + ') nature: ([1-6]\\/6 — [^;.]+); Breed displacement: (unchanged|partial|heavy|total)\\.');
+        const markerRe = new RegExp('(' + superFields.map(f => escapeRe(f.split(' ')[0])).join('|') + ') nature: ((?:[1-6]\\/6 — |(?:all )?\\d+ (?:very strong )?traits?)[^;.]*); Breed displacement: (unchanged|partial|heavy|total)\\.');
         const sm = superTraits && superPart.match(markerRe);
         if (sm) {
             const [, kindLabel, superStrength, rawDisplace] = sm;
-            const superLvl = Number(superStrength[0]);
-            const superKws = superLvl === 1 ? [] : superLvl === 6 ? [...superTraits] : pickFrom(superTraits, superLvl - 1);
+            const superNs = natureStrength(superStrength);
+            const superLvl = superNs.lvl;
+            const superKws = superNs.count === 0 ? [] : superNs.count >= superTraits.length ? [...superTraits] : pickFrom(superTraits, superNs.count);
             let survivingBase = baseKws ? [...baseKws] : null;
             let displaceDesc = rawDisplace;
             if (baseLvl === 1) {
@@ -652,7 +670,7 @@ function resolveCharacterFields(line, person, tier, config, rng) {
                 } else if (superLvl === 1 || rawDisplace === 'unchanged') {
                     parts[natureIndex] = `Breed nature: ${baseStrength} (${survivingBase.join(', ')})`;
                 } else if (rawDisplace === 'total') {
-                    parts[natureIndex] = `Breed nature: overwritten by ${superKey} nature (originally ${baseLvl}/6 — zero breed tendencies remain)`;
+                    parts[natureIndex] = `Breed nature: overwritten by ${superKey} nature (originally ${/^[1-6]\/6\b/.test(baseStrength) ? baseLvl + '/6' : baseStrength} — zero breed tendencies remain)`;
                 } else if (survivingBase.length === baseKws.length) {
                     parts[natureIndex] = `Breed nature: ${baseStrength} (${survivingBase[0]}; held onto his one base trait despite ${superKey} influence)`;
                 } else {
