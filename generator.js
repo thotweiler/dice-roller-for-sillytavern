@@ -750,6 +750,7 @@ export function compileCast(cast) {
         }
         if (!/^[A-Za-z][\w-]*$/.test(key) || RESERVED.has(key)) fail(path, 'is not a usable generator name');
         if (def.unique && !['render', 'line'].includes(def.unique)) fail(path, 'unique must be "render" or "line"');
+        if (def.once !== undefined && def.once !== 'line') fail(path, 'once must be "line"');
         switch (def.type) {
             case 'list': {
                 const table = new Table(entriesOf(def.items, path), path);
@@ -1050,8 +1051,36 @@ export function compileCast(cast) {
                 };
                 break;
             }
+            case 'switch': {
+                // Picks a template by what another generator rolled for this line, e.g. a body by standing.
+                // The generator it reads should use "once": "line" so the row shows the same roll.
+                if (typeof def.on !== 'string' || !(def.on in defs)) fail(path, 'on must name a generator');
+                if (!Array.isArray(def.cases)) fail(path, 'cases must be a list of [pattern, template] pairs');
+                if (typeof def.default !== 'string') fail(path, 'default must be a template');
+                if (!refs.has(key)) refs.set(key, new Set());
+                refs.get(key).add(def.on);
+                const cases = def.cases.map((c, n) => {
+                    if (!Array.isArray(c) || c.length !== 2 || typeof c[0] !== 'string' || typeof c[1] !== 'string') fail(path, `cases[${n}] must be [pattern, template]`);
+                    let re;
+                    try { re = new RegExp(c[0], 'i'); } catch (err) { fail(path, `cases[${n}] pattern: ${err.message}`); }
+                    noteRefs(key, c[1]);
+                    return [re, c[1]];
+                });
+                noteRefs(key, def.default);
+                gens[key] = ctx => {
+                    const v = String(gens[def.on](ctx));
+                    const hit = cases.find(([re]) => re.test(v));
+                    return ctx.fill(hit ? hit[1] : def.default);
+                };
+                break;
+            }
             default:
                 fail(path, `unknown type "${def.type}"`);
+        }
+        if (def.once === 'line') {
+            // Rolled once per row: every reference in the same row gets the same value.
+            const roll = gens[key];
+            gens[key] = ctx => ctx.memo(key, () => roll(ctx));
         }
     }
 
@@ -1134,6 +1163,7 @@ export function compileCast(cast) {
         const given = { player: 'the player', ...vars };
         const renderUsed = new Map();
         let lineUsed = new Map();
+        let lineMemo = new Map();
         const bucket = (map, key) => {
             if (!map.has(key)) map.set(key, new Set());
             return map.get(key);
@@ -1143,6 +1173,10 @@ export function compileCast(cast) {
             rng,
             person: null,
             used: (scope, key) => bucket(scope === 'render' ? renderUsed : lineUsed, key),
+            memo(key, roll) {
+                if (!lineMemo.has(key)) lineMemo.set(key, roll());
+                return lineMemo.get(key);
+            },
             fill(tpl, locals = {}) {
                 if (++depth > MAX_DEPTH) throw new Error('Templates nest too deeply');
                 try {
@@ -1160,6 +1194,7 @@ export function compileCast(cast) {
         const out = [];
         for (const item of layout) {
             lineUsed = new Map();
+            lineMemo = new Map();
             if (typeof item === 'string') {
                 out.push(ctx.fill(item));
                 continue;
@@ -1169,6 +1204,7 @@ export function compileCast(cast) {
                 out.push(ctx.fill(requests.heading));
                 asked.forEach((person, n) => {
                     lineUsed = new Map();
+                    lineMemo = new Map();
                     const tier = person.tier || requests.tierFromRoll(ctx);
                     ctx.person = person;
                     try {
@@ -1184,6 +1220,7 @@ export function compileCast(cast) {
             }
             const parts = [];
             for (let i = 1; i <= item.repeat; i++) {
+                lineMemo = new Map();
                 const line = ctx.fill(item.item, { i, ordinal: ordinal(i) });
                 parts.push(resolveCharacterFields(line, null, null, cast.rowResolution, rng));
             }
