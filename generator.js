@@ -598,7 +598,10 @@ function compileRequests(spec, defs, noteRefs) {
             }
             lastGroup = people.slice(firstNew);
         }
-        return people;
+        // "Someone notices…" or "newcomer needs a card" with nothing said about him asks for
+        // nobody in particular; a row with every roll left open is what the ordinary rows are for.
+        return people.filter(p => p.species.names || p.species.forms || p.tier || p.ageRange ||
+            Object.keys(p.fix).length || Object.keys(p.contains).length || Object.keys(p.add).length);
     }
 
     const roll = spec.tierRoll;
